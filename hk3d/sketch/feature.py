@@ -29,7 +29,7 @@ import math
 from ..core.errors import Hk3dError
 from ..core.graph import register_impl
 from ..core.model import Result
-from .entities import Circle, Line, Sketch, Spline
+from .entities import Circle, Line, Nurbs, Sketch, Spline
 from .solver import solve
 
 __all__ = ["SketchFeatureImpl", "closed_outer_contour", "sketch_profile"]
@@ -68,6 +68,36 @@ def _muestrear_spline_cerrada(spline, points, muestras=8):
                        + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3)
             salida.append((float(x), float(y)))
     return salida
+
+def _muestrear_nurbs_cerrada(curva, points, muestras=24):
+    """Puntos de una `Nurbs` cerrada (M12, S4): control + primer punto de control.
+
+    Con `closed` la curva vuelve al primer punto de control: se agrega ese punto
+    al final del polígono de control (y su peso) para que la curva termine en el
+    punto de partida, y se muestrea en `muestras` tramos uniformes de `t`.
+    """
+    from ..nurbs import nurbs_eval
+
+    ids = [str(pid) for pid in getattr(curva, "control_points", [])]
+    control = [points[pid] for pid in ids if pid in points]
+    if len(control) < 2:
+        return [(float(p[0]), float(p[1])) for p in control]
+    pesos = list(getattr(curva, "weights", []) or [])
+    if pesos and len(pesos) == len(control):
+        pesos = pesos + [pesos[0]]
+    else:
+        pesos = None
+    control = list(control) + [control[0]]
+    grado = int(getattr(curva, "degree", 3))
+    if len(control) < grado + 1:
+        grado = max(1, len(control) - 1)
+    salida = []
+    for indice in range(muestras):
+        t = float(indice) / muestras
+        punto = nurbs_eval(control, grado, t, weights=pesos)
+        salida.append((float(punto[0]), float(punto[1])))
+    return salida
+
 
 def _signed_area(nodes, loop):
     total = 0.0
@@ -143,6 +173,13 @@ def closed_loops(sketch, points, radii=None, tol=POINT_TOL):
             v = node_of(second)
             if u != v and (u, v) not in edges and (v, u) not in edges:
                 edges.append((u, v))
+        elif isinstance(entity, Nurbs) and getattr(entity, "closed", False):
+            muestreo = _muestrear_nurbs_cerrada(entity, points)
+            nodos = [node_of(punto) for punto in muestreo]
+            for indice in range(len(nodos)):
+                u, v = nodos[indice], nodos[(indice + 1) % len(nodos)]
+                if u != v and (u, v) not in edges and (v, u) not in edges:
+                    edges.append((u, v))
         elif isinstance(entity, Spline) and getattr(entity, "closed", False):
             muestreo = _muestrear_spline_cerrada(entity, points)
             nodos = [node_of(punto) for punto in muestreo]
