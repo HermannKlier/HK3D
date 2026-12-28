@@ -103,3 +103,9 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   Desfase, Espejo, Redondeo; RESTRICCIONES; vista 3D con planos de origen XY/XZ/YZ
   etiquetados («Seleccionar un plano o una cara plana») y cubo de vistas con caras
   SUPERIOR/FRONTAL/DERECHA.
+- L5 (2026-12-28, commits de M13): rama `feat/m13-ui-croquis` apilada sobre
+  `feat/m12-superficies-nurbs`, 4 commits: `b446d12` fillet_corner (S2),
+  `dfbbbe4` barra de iconos + herramienta Redondeo (S1-S2), `1a2c297` planos
+  seleccionables + cubo de vistas (S3-S4), `eda4258` modo elegir plano en
+  MainWindow + este doc (S5). Suite completa: 554 tests OK. Publicar (push / PR /
+  merge) queda como decisión del usuario.
