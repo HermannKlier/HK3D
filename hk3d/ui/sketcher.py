@@ -82,12 +82,15 @@ from ..sketch.solver import CONSTRAINT_TYPES, SolveResult, solve
 
 __all__ = [
     "DEFAULT_DISTANCE_MM",
+    "DEFAULT_FILLET_RADIUS_MM",
     "POINT_PICK_PX",
     "RECTANGLE_EDGES",
     "RECTANGLE_OFFSETS",
     "SketchPanel",
+    "TOOL_GROUPS",
     "TOOL_LABELS",
     "TOOLS",
+    "tool_icon",
 ]
 
 #: Herramientas del mouse del lienzo (en el orden del selector de la UI).
@@ -107,6 +110,7 @@ TOOLS = (
     "trim",
     "offset",
     "mirror",
+    "fillet",
     "coincident",
     "horizontal",
     "vertical",
@@ -130,12 +134,31 @@ TOOL_LABELS = {
     "trim": "Recortar",
     "offset": "Desfase",
     "mirror": "Espejo",
+    "fillet": "Redondeo",
     "coincident": "Coincidencia",
     "horizontal": "Horizontal",
     "vertical": "Vertical",
     "distance": "Distancia",
     "dimension": "Cota",
 }
+#: Grupos de la barra de herramientas del croquis (M13, S1): cada grupo es una
+#: fila de botones con icono; la unión de los grupos es exactamente `TOOLS`.
+TOOL_GROUPS = {
+    "crear": (
+        "select", "line", "polyline", "rectangle", "rect3", "circle", "arc",
+        "polygon", "slot", "spline", "ellipse", "point",
+    ),
+    "modificar": ("trim", "offset", "mirror", "fillet"),
+    "restricciones": ("coincident", "horizontal", "vertical", "distance", "dimension"),
+}
+#: Título en español de cada grupo de la barra.
+GROUP_LABELS = {
+    "crear": "Crear",
+    "modificar": "Modificar",
+    "restricciones": "Restricciones",
+}
+#: Radio inicial de la herramienta de redondeo (mm).
+DEFAULT_FILLET_RADIUS_MM = 5.0
 #: Radio (px) para seleccionar un punto del croquis con el mouse.
 POINT_PICK_PX = 12.0
 #: Valor inicial de la herramienta de distancia con el mouse (mm).
@@ -163,6 +186,211 @@ RECTANGLE_OFFSETS = (
 )
 #: Aristas del rectángulo como pares de índices en `RECTANGLE_OFFSETS`.
 RECTANGLE_EDGES = ((0, 1), (2, 3), (4, 5), (6, 7))
+
+
+# ------------------------------------------------------------- iconos ------
+
+
+def _iconos_croquis():
+    """Tabla `nombre -> dibujante(painter)` con los iconos vectoriales (24x24)."""
+    trazo = QtGui.QPainterPath
+
+    def _pluma_arco(painter, rect, inicio, extension):
+        painter.drawArc(rect, inicio, extension)
+
+    def select(painter):
+        camino = trazo()
+        camino.moveTo(7, 4)
+        camino.lineTo(7, 19)
+        camino.lineTo(11, 15)
+        camino.lineTo(14, 20)
+        camino.lineTo(16, 19)
+        camino.lineTo(13, 14)
+        camino.lineTo(18, 14)
+        camino.closeSubpath()
+        painter.drawPath(camino)
+
+    def line(painter):
+        painter.drawLine(4, 20, 20, 4)
+        painter.setBrush(painter.pen().color())
+        painter.drawEllipse(QtCore.QPointF(4, 20), 1.6, 1.6)
+        painter.drawEllipse(QtCore.QPointF(20, 4), 1.6, 1.6)
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def polyline(painter):
+        camino = trazo()
+        camino.moveTo(3, 18)
+        camino.lineTo(9, 7)
+        camino.lineTo(15, 15)
+        camino.lineTo(21, 5)
+        painter.drawPath(camino)
+
+    def rectangle(painter):
+        painter.drawRect(4, 6, 16, 12)
+
+    def rect3(painter):
+        painter.drawRect(5, 7, 14, 10)
+        painter.setBrush(painter.pen().color())
+        for x, y in ((5, 7), (19, 7), (19, 17)):
+            painter.drawEllipse(QtCore.QPointF(x, y), 1.4, 1.4)
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def circle(painter):
+        painter.drawEllipse(QtCore.QPointF(12, 12), 8.0, 8.0)
+        painter.drawEllipse(QtCore.QPointF(12, 12), 1.2, 1.2)
+
+    def arc(painter):
+        _pluma_arco(painter, QtCore.QRectF(4, 6, 16, 16), 0, 180 * 16)
+        painter.drawEllipse(QtCore.QPointF(20, 14), 1.4, 1.4)
+
+    def polygon(painter):
+        camino = trazo()
+        for indice in range(6):
+            angulo = math.radians(60 * indice - 90)
+            x = 12 + 8 * math.cos(angulo)
+            y = 12 + 8 * math.sin(angulo)
+            if indice == 0:
+                camino.moveTo(x, y)
+            else:
+                camino.lineTo(x, y)
+        camino.closeSubpath()
+        painter.drawPath(camino)
+
+    def slot(painter):
+        painter.drawRoundedRect(QtCore.QRectF(3, 8, 18, 8), 4, 4)
+
+    def spline(painter):
+        camino = trazo()
+        camino.moveTo(3, 17)
+        camino.cubicTo(8, 4, 14, 20, 21, 6)
+        painter.drawPath(camino)
+
+    def ellipse(painter):
+        painter.drawEllipse(QtCore.QPointF(12, 12), 9.0, 6.0)
+
+    def point(painter):
+        painter.setBrush(painter.pen().color())
+        painter.drawEllipse(QtCore.QPointF(12, 12), 3.0, 3.0)
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def trim(painter):
+        painter.drawLine(4, 18, 11, 8)
+        painter.drawLine(13, 7, 20, 18)
+        painter.drawLine(9, 20, 15, 20)
+
+    def offset(painter):
+        camino = trazo()
+        camino.moveTo(4, 6)
+        camino.cubicTo(10, 2, 14, 22, 20, 18)
+        painter.drawPath(camino)
+        camino2 = trazo()
+        camino2.moveTo(4, 11)
+        camino2.cubicTo(9, 8, 13, 24, 19, 21)
+        painter.drawPath(camino2)
+
+    def mirror(painter):
+        pluma = QtGui.QPen(painter.pen())
+        pluma.setStyle(QtCore.Qt.DashLine)
+        painter.setPen(pluma)
+        painter.drawLine(12, 3, 12, 21)
+        painter.setPen(QtGui.QPen(pluma.color(), pluma.widthF(), QtCore.Qt.SolidLine))
+        painter.drawLine(10, 12, 4, 6)
+        painter.drawLine(10, 12, 4, 18)
+        painter.drawLine(14, 12, 20, 6)
+        painter.drawLine(14, 12, 20, 18)
+
+    def fillet(painter):
+        camino = trazo()
+        camino.moveTo(4, 20)
+        camino.lineTo(4, 11)
+        camino.quadTo(4, 4, 11, 4)
+        camino.lineTo(20, 4)
+        painter.drawPath(camino)
+        painter.drawEllipse(QtCore.QPointF(8, 8), 1.4, 1.4)
+
+    def coincident(painter):
+        painter.drawLine(5, 18, 19, 6)
+        painter.setBrush(painter.pen().color())
+        painter.drawEllipse(QtCore.QPointF(12, 12), 2.2, 2.2)
+        painter.setBrush(QtCore.Qt.NoBrush)
+
+    def horizontal(painter):
+        painter.drawLine(4, 12, 20, 12)
+        painter.drawLine(7, 9, 4, 12)
+        painter.drawLine(7, 15, 4, 12)
+        painter.drawLine(17, 9, 20, 12)
+        painter.drawLine(17, 15, 20, 12)
+
+    def vertical(painter):
+        painter.drawLine(12, 4, 12, 20)
+        painter.drawLine(9, 7, 12, 4)
+        painter.drawLine(15, 7, 12, 4)
+        painter.drawLine(9, 17, 12, 20)
+        painter.drawLine(15, 17, 12, 20)
+
+    def distance(painter):
+        painter.drawLine(5, 5, 5, 19)
+        painter.drawLine(19, 5, 19, 19)
+        painter.drawLine(7, 12, 17, 12)
+        painter.drawLine(7, 12, 10, 9)
+        painter.drawLine(7, 12, 10, 15)
+        painter.drawLine(17, 12, 14, 9)
+        painter.drawLine(17, 12, 14, 15)
+
+    def dimension(painter):
+        painter.drawLine(5, 19, 19, 5)
+        painter.drawLine(5, 19, 5, 13)
+        painter.drawLine(19, 5, 19, 11)
+        painter.drawLine(12, 12, 8, 12)
+        painter.drawLine(12, 12, 16, 12)
+
+    return {
+        "select": select,
+        "line": line,
+        "polyline": polyline,
+        "rectangle": rectangle,
+        "rect3": rect3,
+        "circle": circle,
+        "arc": arc,
+        "polygon": polygon,
+        "slot": slot,
+        "spline": spline,
+        "ellipse": ellipse,
+        "point": point,
+        "trim": trim,
+        "offset": offset,
+        "mirror": mirror,
+        "fillet": fillet,
+        "coincident": coincident,
+        "horizontal": horizontal,
+        "vertical": vertical,
+        "distance": distance,
+        "dimension": dimension,
+    }
+
+
+_ICONOS_CROQUIS = _iconos_croquis()
+
+
+def tool_icon(nombre, size=24):
+    """Icono vectorial `QIcon` de una herramienta del croquis (nunca nulo)."""
+    escala = 2
+    pixmap = QtGui.QPixmap(int(size) * escala, int(size) * escala)
+    pixmap.setDevicePixelRatio(escala)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    try:
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        pluma = QtGui.QPen(QtGui.QColor("#1f2933"), 1.6)
+        pluma.setCapStyle(QtCore.Qt.RoundCap)
+        pluma.setJoinStyle(QtCore.Qt.RoundJoin)
+        painter.setPen(pluma)
+        dibujante = _ICONOS_CROQUIS.get(str(nombre))
+        if dibujante is not None:
+            dibujante(painter)
+    finally:
+        painter.end()
+    return QtGui.QIcon(pixmap)
 
 
 # ------------------------------------------------------------- utilidades ---
@@ -539,6 +767,7 @@ class SketchPanel(QtWidgets.QWidget):
         self._polyline_points = []
         self._clicks = []
         self._spline_points = []
+        self._fillet_lines = []
         self._dim_points = []
         self._hover = None
         self.sides = 6
@@ -562,6 +791,42 @@ class SketchPanel(QtWidgets.QWidget):
         self.canvas.pointHovered.connect(self.set_hover)
         layout.addWidget(self.canvas, 1)
 
+        # Barra de iconos agrupada (M13, S1): Crear / Modificar / Restricciones.
+        barra = QtWidgets.QHBoxLayout()
+        barra.setSpacing(4)
+        self.tool_buttons = {}
+        self.tool_groups = {}
+        for grupo, nombres in TOOL_GROUPS.items():
+            grupo_widget = QtWidgets.QWidget(self)
+            grupo_layout = QtWidgets.QHBoxLayout(grupo_widget)
+            grupo_layout.setContentsMargins(0, 0, 6, 0)
+            grupo_layout.setSpacing(2)
+            titulo = QtWidgets.QLabel(GROUP_LABELS.get(grupo, grupo), grupo_widget)
+            fuente = titulo.font()
+            fuente.setPointSize(max(8, fuente.pointSize() - 2))
+            fuente.setBold(True)
+            titulo.setFont(fuente)
+            grupo_layout.addWidget(titulo)
+            claves = []
+            for nombre in nombres:
+                boton = QtWidgets.QToolButton(grupo_widget)
+                boton.setIcon(tool_icon(nombre))
+                boton.setIconSize(QtCore.QSize(24, 24))
+                boton.setToolTip(TOOL_LABELS.get(nombre, nombre))
+                boton.setAccessibleName(TOOL_LABELS.get(nombre, nombre))
+                boton.setCheckable(True)
+                boton.setAutoRaise(True)
+                boton.clicked.connect(
+                    lambda _checked=False, _nombre=nombre: self.set_tool(_nombre)
+                )
+                self.tool_buttons[nombre] = boton
+                claves.append(nombre)
+                grupo_layout.addWidget(boton)
+            self.tool_groups[grupo] = claves
+            barra.addWidget(grupo_widget)
+        barra.addStretch(1)
+        layout.addLayout(barra)
+
         controls = QtWidgets.QHBoxLayout()
         self.tool_combo = QtWidgets.QComboBox(self)
         for name in TOOLS:
@@ -584,6 +849,14 @@ class SketchPanel(QtWidgets.QWidget):
         self.sides_spin.valueChanged.connect(self._on_sides_changed)
         controls.addWidget(QtWidgets.QLabel("Lados:", self))
         controls.addWidget(self.sides_spin)
+
+        self.fillet_radius = QtWidgets.QDoubleSpinBox(self)
+        self.fillet_radius.setDecimals(3)
+        self.fillet_radius.setRange(0.001, 1000000.0)
+        self.fillet_radius.setValue(DEFAULT_FILLET_RADIUS_MM)
+        self.fillet_radius.setSuffix(" mm")
+        controls.addWidget(QtWidgets.QLabel("Redondeo:", self))
+        controls.addWidget(self.fillet_radius)
 
         self.dimension_field = QtWidgets.QLineEdit(self)
         self.dimension_field.setPlaceholderText("cota mm")
@@ -699,6 +972,12 @@ class SketchPanel(QtWidgets.QWidget):
             self.tool_combo.blockSignals(True)
             self.tool_combo.setCurrentIndex(index)
             self.tool_combo.blockSignals(False)
+        for clave, boton in getattr(self, "tool_buttons", {}).items():
+            if boton.isChecked() != (clave == name):
+                boton.blockSignals(True)
+                boton.setChecked(clave == name)
+                boton.blockSignals(False)
+        self._fillet_lines = []
         self._refresh()
         return name
 
@@ -936,6 +1215,9 @@ class SketchPanel(QtWidgets.QWidget):
             return
         if self._tool == "trim":
             self.trim_at(x, y)
+            return
+        if self._tool == "fillet":
+            self._fillet_click(x, y)
             return
         if self._tool == "offset":
             entity_id = self._nearest_entity(x, y)
@@ -1648,6 +1930,73 @@ class SketchPanel(QtWidgets.QWidget):
                 closed=bool(closed),
             )
         )
+
+    def _fillet_click(self, x, y):
+        """Herramienta Redondeo: dos clics sobre las dos líneas de la esquina."""
+        entity_id = self._nearest_entity(x, y)
+        if entity_id is None:
+            return None
+        self._fillet_lines.append(str(entity_id))
+        if len(self._fillet_lines) < 2:
+            return None
+        primera, segunda = self._fillet_lines[:2]
+        self._fillet_lines = []
+        if primera == segunda:
+            return None
+        return self.add_fillet(primera, segunda, radius=float(self.fillet_radius.value()))
+
+    def add_fillet(self, line_a_id, line_b_id, radius=None):
+        """Redondeo de la esquina entre dos líneas (M13, S2).
+
+        Crea los puntos de tangencia y el centro, agrega la `Arc` (centro →
+        tangentes), recorta las dos líneas hasta los puntos de tangencia y suma
+        las restricciones `radius` y `tangent` (arco-línea). Devuelve el id del
+        arco; lanza `Hk3dError` si la esquina no admite ese radio.
+        """
+        from ..sketch.fillet import fillet_corner
+
+        self._require_sketch()
+        radio = float(self.fillet_radius.value() if radius is None else radius)
+        puntos = self.display_points()
+        lineas = [e for e in self.sketch.entities if isinstance(e, Line)]
+        linea_a = next((e for e in lineas if str(e.id) == str(line_a_id)), None)
+        linea_b = next((e for e in lineas if str(e.id) == str(line_b_id)), None)
+        if linea_a is None or linea_b is None:
+            raise Hk3dError(
+                "el redondeo necesita dos líneas del croquis (%r, %r)" % (line_a_id, line_b_id)
+            )
+        resultado = fillet_corner(puntos, linea_a, linea_b, radio)
+        centro_id = self.add_point(resultado["center"][0], resultado["center"][1])
+        tangente_a = self.add_point(resultado["tangent_a"][0], resultado["tangent_a"][1])
+        tangente_b = self.add_point(resultado["tangent_b"][0], resultado["tangent_b"][1])
+        arco_id = self.add_arc(centro_id, tangente_a, tangente_b)
+        for linea, tangente in ((linea_a, tangente_a), (linea_b, tangente_b)):
+            if str(linea.p1) == str(resultado["vertex_id"]):
+                linea.p1 = str(tangente)
+            else:
+                linea.p2 = str(tangente)
+        self.add_constraint(
+            {"id": self._next_constraint_id(), "type": "radius", "entity": str(arco_id),
+             "value": float(radio)}
+        )
+        self.add_constraint(
+            {"id": self._next_constraint_id(), "type": "tangent",
+             "entities": [str(arco_id), str(linea_a.id)]}
+        )
+        self.add_constraint(
+            {"id": self._next_constraint_id(), "type": "tangent",
+             "entities": [str(arco_id), str(linea_b.id)]}
+        )
+        self._fillet_lines = []
+        self._refresh()
+        return arco_id
+
+    def _next_constraint_id(self):
+        existentes = set(str(c.get("id", "")) for c in self.sketch.constraints)
+        indice = 1
+        while ("c%d" % indice) in existentes:
+            indice += 1
+        return "c%d" % indice
 
     def _add_entity(self, entity):
         self._require_sketch()
