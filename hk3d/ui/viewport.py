@@ -1,0 +1,1164 @@
+# -*- coding: utf-8 -*-
+"""Viewport 3D de HK3D (M4: S2 y S6).
+
+Renderiza la geometría del documento con PyVista/VTK a partir de
+`kernel.tessellate(shape, topo=document_topo(doc))` y mantiene el **mapa
+triángulo → `(feature_id, topo_id)`** producido al teselar: la clave del mapa es
+la geometría del triángulo (sus tres vértices cuantizados a 1e-6 mm y ordenados
+canónicamente), nunca el índice del triángulo en la malla.
+
+Cómo se obtiene el `feature_id` dueño de un `topo_id` (verificado contra
+`hk3d/core/topo_id.py::_format_id`): el id tiene la forma
+`<uuid de la feature>:<operación>:<kind><índice>[#<fragmento>]`, por ejemplo
+`0b99f0a5-...:extrude:f3`; el dueño es el texto anterior al primer `:` (ver
+`owner_feature_id`). Los ids sintéticos (`anon:...`) no tienen dueño y caen al
+`feature_id` de la feature cuyas sub-formas se teselaron.
+
+Servicios que expone `Viewport` (clase sin Qt, usable headless):
+
+- **cámara y proyección**: `reset_camera()`, `set_camera(...)`,
+  `project(point) -> (x, y)` en píxeles (origen arriba-izquierda, y hacia
+  abajo, igual que el evento de mouse de Qt).
+- **picking (S2)**: `pick(x, y, kind="face"|"edge"|"vertex") -> Ref | None`.
+  Cara: rayo contra la malla teselada (Möller–Trumbore) → triángulo →
+  `triangle_map()` → `Ref(kind="face", feature_id=..., topo_id=...)`. Arista y
+  vértice: sub-formas proyectadas a píxeles dentro de `pick_tolerance`.
+  Fondo → `None`. No usa ventana, GPU ni GPU-picking: funciona con
+  `QT_QPA_PLATFORM=offscreen`.
+- **medir (S6)**: `measure_distance(ref_a, ref_b)` en mm (distancia mínima
+  exacta de OCCT) y `measure_angle(ref_a, ref_b)` en grados (entre normales de
+  dos caras planas).
+- **sección (S6)**: `section(origin, normal) -> SectionResult` (contornos
+  cerrados y área exacta; es estado de vista, no toca el documento) y
+  `clear_section()`.
+- **explosión (S6)**: `set_explode(factor) -> dict`, `explode_offsets()`:
+  desplazamientos solo de estado de vista; con un único cuerpo no desplaza
+  nada; `doc.to_dict()` no cambia.
+- **render**: `body_meshes()`, `edges_polydata()`, `render_to_image(...)`
+  (Plotter off-screen de PyVista).
+
+`ViewportWidget` (QWidget) embebe el viewport en un QMainWindow: mantiene el
+`viewport`, dibuja la última imagen renderizada y traduce el clic en
+`pick_at(x, y)` → señal `refPicked`. No abre ninguna ventana de VTK: renderiza
+con `Plotter(off_screen=True)` y pinta la imagen con `QPainter`, así que
+funciona con `QT_QPA_PLATFORM=offscreen`.
+
+Depende de: `hk3d/core/{model,graph,topo_id,errors}.py`,
+`hk3d/features/base.py` (registro de features y `document_topo`),
+`hk3d/kernel/{occ,shapes}.py`, OCP (sección y distancia exactas), numpy,
+PyVista/VTK y PySide6.
+"""
+
+import math
+from dataclasses import dataclass, field
+from typing import List, Tuple
+
+import numpy as np
+
+from ..core.topo_id import Ref
+from ..features.base import document_topo, is_geometry
+from ..kernel.occ import OccBackend
+from ..kernel.shapes import (
+    angle_between_deg,
+    edge_curve_points,
+    edge_endpoints,
+    face_area,
+    face_normal,
+    normalize,
+    point_distance,
+    shape_bbox,
+    unique_subshapes,
+    vertex_point,
+)
+
+__all__ = [
+    "DEFAULT_HEIGHT",
+    "DEFAULT_WIDTH",
+    "PICK_TOLERANCE_PX",
+    "SectionResult",
+    "Viewport",
+    "ViewportWidget",
+    "distance_between_shapes",
+    "measure_angle_shapes",
+    "owner_feature_id",
+]
+
+#: Tamaño por defecto del viewport en píxeles.
+DEFAULT_WIDTH = 800
+DEFAULT_HEIGHT = 600
+#: Tolerancia de picking de aristas/vértices en píxeles.
+PICK_TOLERANCE_PX = 10.0
+#: Puntos de muestreo por arista (para proyectar aristas y contornos de sección).
+CURVE_SAMPLES = 9
+#: Tolerancia de coincidencia de extremos al armar contornos (mm).
+LOOP_TOL_MM = 1e-6
+
+
+# ------------------------------------------------------------- auxiliares ---
+
+
+def owner_feature_id(topo_id, default=None):
+    """`feature_id` dueño de un `topo_id` (prefijo anterior al primer `:`).
+
+    `hk3d/core/topo_id.py::_format_id` emite `<uuid>:<operación>:<kind><índice>`,
+    así que el uuid de la feature que creó la sub-forma es el primer segmento.
+    Los ids sintéticos (`anon:...`) o sin `:` devuelven `default`.
+    """
+    text = str(topo_id or "")
+    if ":" in text:
+        head = text.split(":", 1)[0]
+        if head and head != "anon":
+            return head
+    return default
+
+
+def _triangle_key(points):
+    """Clave canónica de un triángulo: sus 3 vértices cuantizados y ordenados."""
+    return tuple(
+        sorted(
+            (round(float(p[0]), 6), round(float(p[1]), 6), round(float(p[2]), 6))
+            for p in points
+        )
+    )
+
+
+def _cross(a, b):
+    return (
+        float(a[1]) * float(b[2]) - float(a[2]) * float(b[1]),
+        float(a[2]) * float(b[0]) - float(a[0]) * float(b[2]),
+        float(a[0]) * float(b[1]) - float(a[1]) * float(b[0]),
+    )
+
+
+def _dot(a, b):
+    return float(a[0]) * float(b[0]) + float(a[1]) * float(b[1]) + float(a[2]) * float(b[2])
+
+
+def _sub(a, b):
+    return (float(a[0]) - float(b[0]), float(a[1]) - float(b[1]), float(a[2]) - float(b[2]))
+
+
+def _add(a, b):
+    return (float(a[0]) + float(b[0]), float(a[1]) + float(b[1]), float(a[2]) + float(b[2]))
+
+
+def _scale(a, factor):
+    return (float(a[0]) * factor, float(a[1]) * factor, float(a[2]) * factor)
+
+
+def _point_plane_basis(normal):
+    """Base 2D (u, v) del plano de normal `normal` (mm)."""
+    n = normalize(normal)
+    helper = (0.0, 0.0, 1.0) if abs(n[2]) < 0.9 else (1.0, 0.0, 0.0)
+    u = normalize(_cross(helper, n))
+    v = _cross(n, u)
+    return n, u, v
+
+
+def _point_in_polygon(point, polygon):
+    """True si `point` (2D) está dentro del polígono cerrado `polygon` (2D)."""
+    inside = False
+    count = len(polygon)
+    for index in range(count):
+        x1, y1 = polygon[index]
+        x2, y2 = polygon[(index + 1) % count]
+        crosses = (y1 > point[1]) != (y2 > point[1])
+        if not crosses:
+            continue
+        if y2 == y1:
+            continue
+        x_cut = x1 + (point[1] - y1) * (x2 - x1) / (y2 - y1)
+        if point[0] < x_cut:
+            inside = not inside
+    return inside
+
+
+# --------------------------------------------------------------- medidas ---
+
+
+def distance_between_shapes(shape_a, shape_b):
+    """Distancia mínima exacta entre dos formas (mm), vía `BRepExtrema`."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+    solver = BRepExtrema_DistShapeShape(shape_a, shape_b)
+    solver.Perform()
+    if not solver.IsDone():
+        raise ValueError("no se pudo medir la distancia entre las sub-formas")
+    return float(solver.Value())
+
+
+def measure_angle_shapes(shape_a, shape_b):
+    """Ángulo en grados entre las normales de dos caras planas."""
+    normal_a = face_normal(shape_a)
+    normal_b = face_normal(shape_b)
+    if normal_a is None or normal_b is None:
+        raise ValueError("el ángulo solo se mide entre caras planas")
+    return angle_between_deg(normal_a, normal_b)
+
+
+# -------------------------------------------------------------- sección ----
+
+
+@dataclass
+class SectionResult:
+    """Resultado de una sección plana (estado de vista, no modifica el documento).
+
+    `loops`: contornos como polilíneas de puntos (mm); si el contorno es
+    cerrado, el último punto repite el primero.
+    `areas`: área exacta de cada contorno (mm², magnitud).
+    `area`: área neta de la sección (mm²): contornos exteriores menos huecos
+    (paridad de anidamiento).
+    `closed`: True si hay al menos un contorno y todos son cerrados.
+    """
+
+    origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    normal: Tuple[float, float, float] = (0.0, 0.0, 1.0)
+    loops: List[List[Tuple[float, float, float]]] = field(default_factory=list)
+    areas: List[float] = field(default_factory=list)
+    area: float = 0.0
+    closed: bool = False
+
+
+def _section_edges(shape, origin, normal):
+    """Aristas donde el plano (origin, normal) corta `shape`."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+
+    bbox = shape_bbox(shape)
+    span = max(bbox[3] - bbox[0], bbox[4] - bbox[1], bbox[5] - bbox[2], 1.0)
+    size = span * 4.0 + 100.0
+    plane = BRepBuilderAPI_MakeFace(
+        gp_Pln(gp_Pnt(float(origin[0]), float(origin[1]), float(origin[2])),
+               gp_Dir(float(normal[0]), float(normal[1]), float(normal[2]))),
+        -size,
+        size,
+        -size,
+        size,
+    ).Face()
+    cutter = BRepAlgoAPI_Section(shape, plane)
+    cutter.Build()
+    if not cutter.IsDone():
+        raise ValueError("la sección con el plano no terminó")
+    return unique_subshapes(cutter.Shape(), "edge")
+
+
+def _assemble_loops(edges, tol=LOOP_TOL_MM):
+    """Agrupa aristas de sección en cadenas: lista de `(aristas, cerrada)`."""
+    remaining = list(edges)
+    chains = []
+    while remaining:
+        first = remaining.pop(0)
+        start, end = edge_endpoints(first)
+        chain = [first]
+        chain_end = end
+        closed = point_distance(start, end) <= tol
+        while not closed:
+            match = None
+            for index, candidate in enumerate(remaining):
+                head, tail = edge_endpoints(candidate)
+                if point_distance(head, chain_end) <= tol:
+                    match = (index, candidate, tail)
+                    break
+                if point_distance(tail, chain_end) <= tol:
+                    match = (index, candidate, head)
+                    break
+            if match is None:
+                break
+            index, candidate, new_end = match
+            remaining.pop(index)
+            chain.append(candidate)
+            chain_end = new_end
+            if point_distance(chain_end, start) <= tol:
+                closed = True
+        chains.append((chain, closed))
+    return chains
+
+
+def _polyline_from_chain(chain, closed, fractions, tol=LOOP_TOL_MM):
+    """Polilínea de puntos (mm) que recorre las aristas de una cadena."""
+    points = []
+    for edge in chain:
+        samples = list(edge_curve_points(edge, fractions))
+        if not points:
+            points.extend(samples)
+            continue
+        if point_distance(points[-1], samples[-1]) < point_distance(points[-1], samples[0]):
+            samples = list(reversed(samples))
+        if point_distance(points[-1], samples[0]) <= tol:
+            samples = samples[1:]
+        points.extend(samples)
+    if closed and points:
+        if point_distance(points[0], points[-1]) <= tol:
+            points[-1] = points[0]
+        else:
+            points.append(points[0])
+    return points
+
+
+def _chain_face_area(chain):
+    """Área exacta (mm²) de la cara encerrada por las aristas de la cadena."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+
+    wire = BRepBuilderAPI_MakeWire()
+    for edge in chain:
+        wire.Add(edge)
+    if not wire.IsDone():
+        return 0.0
+    maker = BRepBuilderAPI_MakeFace(wire.Wire())
+    if not maker.IsDone():
+        return 0.0
+    return face_area(maker.Face())
+
+
+def _section_shape(shape, origin, normal):
+    """Contornos `(loops, areas, closed)` de la sección de un shape."""
+    fractions = tuple(
+        float(index) / float(CURVE_SAMPLES - 1) for index in range(CURVE_SAMPLES)
+    )
+    edges = _section_edges(shape, origin, normal)
+    if not edges:
+        return [], [], False
+    chains = _assemble_loops(edges)
+    loops = []
+    magnitudes = []
+    closed_flags = []
+    for chain, closed in chains:
+        polyline = _polyline_from_chain(chain, closed, fractions)
+        if len(polyline) < 3:
+            continue
+        loops.append(polyline)
+        magnitudes.append(_chain_face_area(chain) if closed else 0.0)
+        closed_flags.append(closed)
+    if not loops:
+        return [], [], False
+    return loops, magnitudes, all(closed_flags)
+
+
+# ---------------------------------------------------------------- cámara ---
+
+
+class Viewport(object):
+    """Viewport 3D del documento (ver docstring del módulo).
+
+    Construye la escena con `recompute(doc, kernel)` y solo renderiza los
+    **cuerpos terminales** (features con geometría que ninguna otra feature con
+    geometría referencia como input): así una feature que modifica un cuerpo
+    (fillet, shell, ...) no se dibuja dos veces.
+    """
+
+    def __init__(self, doc, kernel=None, width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT):
+        self.doc = doc
+        self.kernel = kernel if kernel is not None else OccBackend()
+        self.width = max(1, int(width))
+        self.height = max(1, int(height))
+        self.pick_tolerance = float(PICK_TOLERANCE_PX)
+        self._explode_factor = 0.0
+        self._offsets = {}
+        self._section = None
+        self._parallel_scale = 100.0
+        self._position = (0.0, 0.0, 1000.0)
+        self._focal_point = (0.0, 0.0, 0.0)
+        self._up = (0.0, 0.0, 1.0)
+        self._shapes = {}
+        self._bodies = []
+        self._current_feature = None
+        self._triangle_map = {}
+        self._tri_keys = []
+        self._tri_refs = []
+        self._tri_body_fids = []
+        self._tri_points = np.zeros((0, 3, 3), dtype=float)
+        self._edges = []  # [(puntos np (N,3), Ref, feature_id)]
+        self._vertices = []  # [(punto, Ref, feature_id)]
+        self._refs = {"face": [], "edge": [], "vertex": []}
+        self._build()
+
+    # ------------------------------------------------------ construcción ---
+
+    def _build(self):
+        """Recomputa el documento y reconstruye la escena (malla, aristas, vértices)."""
+        from ..core.graph import recompute, topo_order
+
+        report = recompute(self.doc, self.kernel)
+        order = topo_order(self.doc)
+
+        self._shapes = {}
+        for fid in order:
+            result = report.get(fid)
+            if result is not None and is_geometry(result.shape):
+                self._shapes[fid] = result.shape
+
+        referenced = set()
+        for fid in self._shapes:
+            feature = self.doc.features.get(fid)
+            for ref in getattr(feature, "inputs", None) or []:
+                source = getattr(ref, "feature_id", None)
+                if source is None and isinstance(ref, dict):
+                    source = ref.get("feature_id")
+                if source is not None:
+                    referenced.add(source)
+        body_ids = [
+            fid for fid in order if fid in self._shapes and fid not in referenced
+        ]
+
+        # El `TopoId` del documento resuelve contra el último shape registrado,
+        # que tras `recompute` es la última feature con geometría en orden
+        # topológico.
+        self._current_feature = None
+        for fid in reversed(order):
+            if fid in self._shapes:
+                self._current_feature = fid
+                break
+
+        topo = document_topo(self.doc)
+        fractions = tuple(
+            float(index) / float(CURVE_SAMPLES - 1) for index in range(CURVE_SAMPLES)
+        )
+        self._bodies = []
+        self._triangle_map = {}
+        self._tri_keys = []
+        self._tri_refs = []
+        self._tri_body_fids = []
+        self._edges = []
+        self._vertices = []
+        self._refs = {"face": [], "edge": [], "vertex": []}
+        triangle_points = []
+
+        for fid in body_ids:
+            shape = self._shapes[fid]
+            tessellation = self.kernel.tessellate(shape, topo=topo)
+            raw_vertices = list(getattr(tessellation, "vertices", None) or [])
+            raw_triangles = list(getattr(tessellation, "triangles", None) or [])
+            triangle_topos = list(getattr(tessellation, "triangle_topo_ids", None) or [])
+            vertices = (
+                np.asarray(raw_vertices, dtype=float).reshape(-1, 3)
+                if raw_vertices
+                else np.zeros((0, 3), dtype=float)
+            )
+            triangles = (
+                np.asarray(raw_triangles, dtype=np.int64).reshape(-1, 3)
+                if raw_triangles
+                else np.zeros((0, 3), dtype=np.int64)
+            )
+
+            body_refs = []
+            for index in range(triangles.shape[0]):
+                corners = vertices[triangles[index]]
+                topo_id = triangle_topos[index] if index < len(triangle_topos) else ""
+                feature_id = owner_feature_id(topo_id, fid)
+                key = _triangle_key(corners)
+                ref = Ref(feature_id=feature_id, topo_id=topo_id, kind="face")
+                self._triangle_map[key] = (feature_id, topo_id)
+                self._tri_keys.append(key)
+                self._tri_refs.append(ref)
+                self._tri_body_fids.append(fid)
+                body_refs.append(ref)
+                triangle_points.append(np.asarray(corners, dtype=float))
+            if triangle_points:
+                self._tri_points = np.asarray(triangle_points, dtype=float)
+            else:
+                self._tri_points = np.zeros((0, 3, 3), dtype=float)
+
+            faces = unique_subshapes(shape, "face")
+            face_ids = list(topo.ids_of(shape, "face"))
+            if len(face_ids) == len(faces):
+                for topo_id in face_ids:
+                    self._refs["face"].append(
+                        Ref(
+                            feature_id=owner_feature_id(topo_id, fid),
+                            topo_id=topo_id,
+                            kind="face",
+                        )
+                    )
+
+            edges = unique_subshapes(shape, "edge")
+            edge_ids = list(topo.ids_of(shape, "edge"))
+            if len(edge_ids) == len(edges):
+                for edge, topo_id in zip(edges, edge_ids):
+                    ref = Ref(
+                        feature_id=owner_feature_id(topo_id, fid),
+                        topo_id=topo_id,
+                        kind="edge",
+                    )
+                    samples = np.asarray(
+                        edge_curve_points(edge, fractions), dtype=float
+                    ).reshape(-1, 3)
+                    self._edges.append((samples, ref, fid))
+                    self._refs["edge"].append(ref)
+
+            node_shapes = unique_subshapes(shape, "vertex")
+            vertex_ids = list(topo.ids_of(shape, "vertex"))
+            if len(vertex_ids) == len(node_shapes):
+                for node, topo_id in zip(node_shapes, vertex_ids):
+                    ref = Ref(
+                        feature_id=owner_feature_id(topo_id, fid),
+                        topo_id=topo_id,
+                        kind="vertex",
+                    )
+                    self._vertices.append((vertex_point(node), ref, fid))
+                    self._refs["vertex"].append(ref)
+
+            box = shape_bbox(shape)
+            centroid = (
+                (box[0] + box[3]) * 0.5,
+                (box[1] + box[4]) * 0.5,
+                (box[2] + box[5]) * 0.5,
+            )
+            self._bodies.append(
+                {
+                    "feature_id": fid,
+                    "shape": shape,
+                    "vertices": vertices,
+                    "triangles": triangles,
+                    "refs": body_refs,
+                    "bbox": box,
+                    "centroid": centroid,
+                }
+            )
+
+        self._offsets = self._compute_offsets()
+        self.reset_camera()
+
+    # ------------------------------------------------------------ estado ---
+
+    def set_document(self, doc, kernel=None):
+        """Cambia el documento (y opcionalmente el kernel) y reconstruye la escena."""
+        self.doc = doc
+        if kernel is not None:
+            self.kernel = kernel
+        self._section = None
+        self._explode_factor = 0.0
+        self._build()
+
+    def refresh(self):
+        """Recomputa el documento y reconstruye la escena (conserva la cámara)."""
+        position = self._position
+        focal_point = self._focal_point
+        up = self._up
+        parallel_scale = self._parallel_scale
+        had_bodies = bool(self._bodies)
+        self._build()
+        if had_bodies:
+            self._position = position
+            self._focal_point = focal_point
+            self._up = up
+            self._parallel_scale = parallel_scale
+
+    def set_size(self, width, height):
+        """Actualiza el tamaño del viewport en píxeles (aspecto de la proyección)."""
+        self.width = max(1, int(width))
+        self.height = max(1, int(height))
+
+    @property
+    def bodies(self):
+        """`feature_id` de los cuerpos terminales dibujados, en orden topológico."""
+        return [body["feature_id"] for body in self._bodies]
+
+    # ------------------------------------------------------------ cámara ---
+
+    def set_camera(
+        self,
+        position=None,
+        focal_point=None,
+        up=None,
+        parallel_scale=None,
+    ):
+        """Fija la cámara ortográfica (posición, punto focal, arriba y escala)."""
+        if position is not None:
+            self._position = tuple(float(v) for v in position)
+        if focal_point is not None:
+            self._focal_point = tuple(float(v) for v in focal_point)
+        if up is not None:
+            self._up = tuple(float(v) for v in up)
+        if parallel_scale is not None:
+            scale = float(parallel_scale)
+            if not (scale > 0.0):
+                raise ValueError("parallel_scale debe ser positivo")
+            self._parallel_scale = scale
+
+    def reset_camera(self):
+        """Cámara isométrica por defecto que encuadra toda la geometría."""
+        if self._bodies:
+            boxes = [body["bbox"] for body in self._bodies]
+            xmin = min(box[0] for box in boxes)
+            ymin = min(box[1] for box in boxes)
+            zmin = min(box[2] for box in boxes)
+            xmax = max(box[3] for box in boxes)
+            ymax = max(box[4] for box in boxes)
+            zmax = max(box[5] for box in boxes)
+        else:
+            xmin = ymin = zmin = -50.0
+            xmax = ymax = zmax = 50.0
+        center = ((xmin + xmax) * 0.5, (ymin + ymax) * 0.5, (zmin + zmax) * 0.5)
+        diagonal = math.sqrt(
+            (xmax - xmin) ** 2 + (ymax - ymin) ** 2 + (zmax - zmin) ** 2
+        )
+        radius = max(diagonal * 0.5, 1.0)
+        direction = normalize((1.0, 1.0, 1.0))
+        self._focal_point = center
+        self._position = _add(center, _scale(direction, radius * 3.0 + 1.0))
+        self._up = (0.0, 0.0, 1.0)
+        self._fit_parallel_scale()
+
+    def _basis(self):
+        """Base de la cámara `(right, true_up, forward)` normalizada."""
+        forward = normalize(_sub(self._focal_point, self._position))
+        right = normalize(_cross(forward, self._up))
+        true_up = _cross(right, forward)
+        return right, true_up, forward
+
+    def _fit_parallel_scale(self, margin=1.1):
+        """Ajusta `parallel_scale` para que toda la geometría entre en el viewport."""
+        right, true_up, _forward = self._basis()
+        aspect = float(self.width) / float(self.height)
+        corners = []
+        if self._bodies:
+            for body in self._bodies:
+                box = body["bbox"]
+                for x in (box[0], box[3]):
+                    for y in (box[1], box[4]):
+                        for z in (box[2], box[5]):
+                            corners.append((x, y, z))
+        else:
+            corners = [(0.0, 0.0, 0.0)]
+        half_width = 0.0
+        half_height = 0.0
+        for corner in corners:
+            delta = _sub(corner, self._position)
+            half_width = max(half_width, abs(_dot(delta, right)))
+            half_height = max(half_height, abs(_dot(delta, true_up)))
+        scale = max(half_height, half_width / aspect, 1e-6) * float(margin)
+        self._parallel_scale = scale
+
+    def project(self, point):
+        """Proyecta un punto (mm) a píxeles: origen arriba-izquierda, y hacia abajo."""
+        right, true_up, _forward = self._basis()
+        delta = _sub(point, self._position)
+        aspect = float(self.width) / float(self.height)
+        xn = _dot(delta, right) / (self._parallel_scale * aspect)
+        yn = _dot(delta, true_up) / self._parallel_scale
+        return (
+            (xn + 1.0) * 0.5 * float(self.width),
+            (1.0 - yn) * 0.5 * float(self.height),
+        )
+
+    def _project_array(self, points):
+        """Proyección vectorizada de un array (N, 3) a píxeles (N, 2)."""
+        right, true_up, _forward = self._basis()
+        deltas = np.asarray(points, dtype=float) - np.asarray(self._position, dtype=float)
+        aspect = float(self.width) / float(self.height)
+        xn = deltas.dot(np.asarray(right, dtype=float)) / (
+            self._parallel_scale * aspect
+        )
+        yn = deltas.dot(np.asarray(true_up, dtype=float)) / self._parallel_scale
+        pixels = np.empty((deltas.shape[0], 2), dtype=float)
+        pixels[:, 0] = (xn + 1.0) * 0.5 * float(self.width)
+        pixels[:, 1] = (1.0 - yn) * 0.5 * float(self.height)
+        return pixels
+
+    def _ray(self, x, y):
+        """Rayo (origen, dirección) de un píxel en proyección ortográfica."""
+        right, true_up, forward = self._basis()
+        aspect = float(self.width) / float(self.height)
+        xn = 2.0 * float(x) / float(self.width) - 1.0
+        yn = 1.0 - 2.0 * float(y) / float(self.height)
+        origin = _add(
+            _add(self._position, _scale(right, xn * self._parallel_scale * aspect)),
+            _scale(true_up, yn * self._parallel_scale),
+        )
+        return origin, forward
+
+    # ----------------------------------------------------------- geometría ---
+
+    def refs(self, kind="face"):
+        """Todas las `Ref` del documento del tipo `kind`, en orden canónico."""
+        if kind not in self._refs:
+            raise ValueError("kind inválido %r (use 'face', 'edge' o 'vertex')" % (kind,))
+        return list(self._refs[kind])
+
+    def triangle_map(self):
+        """Copia del mapa `{triángulo canónico: (feature_id, topo_id)}`."""
+        return dict(self._triangle_map)
+
+    def resolve_shape(self, ref):
+        """Sub-forma física de `ref` vía `TopoId.resolve` del documento."""
+        topo = document_topo(self.doc)
+        feature_id = getattr(ref, "feature_id", None)
+        if (
+            feature_id in self._shapes
+            and feature_id != self._current_feature
+        ):
+            # `TopoId.resolve` busca en el último shape registrado: si la ref es
+            # de otra feature (documento multi-cuerpo o feature intermedia), se
+            # registra su forma fuente como hace `features.base.resolve_ref`.
+            feature = self.doc.features.get(feature_id)
+            topo.register(
+                self._shapes[feature_id],
+                feature_id,
+                operation=str(getattr(feature, "type", "body")),
+            )
+            self._current_feature = feature_id
+        return topo.resolve(feature_id, getattr(ref, "topo_id", None))
+
+    # ------------------------------------------------------------ picking ---
+
+    def pick(self, x, y, kind="face"):
+        """Pickea en el píxel `(x, y)` y devuelve `Ref` o `None` si es el fondo.
+
+        `kind`: `"face"` (rayo contra la malla teselada → `triangle_map()`),
+        `"edge"` o `"vertex"` (sub-formas proyectadas dentro de
+        `pick_tolerance` píxeles).
+        """
+        if kind not in ("face", "edge", "vertex"):
+            raise ValueError("kind inválido %r (use 'face', 'edge' o 'vertex')" % (kind,))
+        if kind == "face":
+            return self._pick_face(x, y)
+        if kind == "edge":
+            return self._pick_edge(x, y)
+        return self._pick_vertex(x, y)
+
+    def _body_offset(self, feature_id):
+        return self._offsets.get(feature_id, (0.0, 0.0, 0.0))
+
+    def _pick_face(self, x, y):
+        if self._tri_points.shape[0] == 0:
+            return None
+        origin, direction = self._ray(x, y)
+        direction = np.asarray(direction, dtype=float)
+        origin = np.asarray(origin, dtype=float)
+        offsets = np.asarray(
+            [self._body_offset(fid) for fid in self._tri_body_fids], dtype=float
+        )
+        points = self._tri_points + offsets[:, None, :]
+        v0 = points[:, 0, :]
+        edge1 = points[:, 1, :] - v0
+        edge2 = points[:, 2, :] - v0
+        pvec = np.cross(direction, edge2)
+        det = np.einsum("ij,ij->i", edge1, pvec)
+        valid = np.abs(det) > 1e-12
+        safe_det = np.where(valid, det, 1.0)
+        inv = 1.0 / safe_det
+        tvec = origin - v0
+        u = np.einsum("ij,ij->i", tvec, pvec) * inv
+        qvec = np.cross(tvec, edge1)
+        v = qvec.dot(direction) * inv
+        t = np.einsum("ij,ij->i", edge2, qvec) * inv
+        hits = valid & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1.0 + 1e-9) & (t > 1e-9)
+        if not bool(hits.any()):
+            return None
+        candidates = np.flatnonzero(hits)
+        nearest = int(candidates[int(np.argmin(t[candidates]))])
+        key = self._tri_keys[nearest]
+        feature_id, topo_id = self._triangle_map[key]
+        return Ref(feature_id=feature_id, topo_id=topo_id, kind="face")
+
+    def _depth(self, display_point):
+        """Profundidad (mm) de un punto ya desplazado según la cámara."""
+        _right, _up, forward = self._basis()
+        return _dot(_sub(display_point, self._position), forward)
+
+    def _pick_edge(self, x, y):
+        if not self._edges:
+            return None
+        tolerance = float(self.pick_tolerance)
+        best = None
+        for samples, ref, feature_id in self._edges:
+            display = samples + np.asarray(
+                self._body_offset(feature_id), dtype=float
+            )
+            pixels = self._project_array(display)
+            for index in range(pixels.shape[0] - 1):
+                ax, ay = pixels[index]
+                bx, by = pixels[index + 1]
+                distance = _point_segment_distance(x, y, ax, ay, bx, by)
+                if distance > tolerance:
+                    continue
+                midpoint = (display[index] + display[index + 1]) * 0.5
+                depth = self._depth(tuple(midpoint))
+                candidate = (distance, depth, ref)
+                if best is None or (candidate[0], candidate[1]) < (best[0], best[1]):
+                    best = candidate
+        return best[2] if best is not None else None
+
+    def _pick_vertex(self, x, y):
+        if not self._vertices:
+            return None
+        tolerance = float(self.pick_tolerance)
+        best = None
+        for point, ref, feature_id in self._vertices:
+            display = _add(point, self._body_offset(feature_id))
+            px, py = self.project(display)
+            distance = math.hypot(px - float(x), py - float(y))
+            if distance > tolerance:
+                continue
+            depth = self._depth(display)
+            candidate = (distance, depth, ref)
+            if best is None or (candidate[0], candidate[1]) < (best[0], best[1]):
+                best = candidate
+        return best[2] if best is not None else None
+
+    # ------------------------------------------------------------ medir ----
+
+    def measure_distance(self, ref_a, ref_b):
+        """Distancia mínima exacta entre dos sub-formas referenciadas (mm)."""
+        shape_a = self.resolve_shape(ref_a)
+        shape_b = self.resolve_shape(ref_b)
+        return distance_between_shapes(shape_a, shape_b)
+
+    def measure_angle(self, ref_a, ref_b):
+        """Ángulo entre dos caras planas referenciadas (grados, 0..180)."""
+        if getattr(ref_a, "kind", "face") != "face" or getattr(ref_b, "kind", "face") != "face":
+            raise ValueError("el ángulo solo se mide entre caras (Ref.kind == 'face')")
+        shape_a = self.resolve_shape(ref_a)
+        shape_b = self.resolve_shape(ref_b)
+        return measure_angle_shapes(shape_a, shape_b)
+
+    # ---------------------------------------------------------- sección ----
+
+    @property
+    def section_result(self):
+        """Última `SectionResult` calculada (estado de vista), o `None`."""
+        return self._section
+
+    def section(self, origin, normal):
+        """Sección plana del documento: `SectionResult` (estado de vista).
+
+        No modifica el documento. Lanza `ValueError` si la normal es nula.
+        """
+        origin = tuple(float(value) for value in origin)
+        if len(origin) != 3:
+            raise ValueError("origin debe tener 3 componentes")
+        normal_values = tuple(float(value) for value in normal)
+        if len(normal_values) != 3:
+            raise ValueError("normal debe tener 3 componentes")
+        unit_normal = normalize(normal_values)  # ValueError si es nula
+        loops = []
+        areas = []
+        closed_flags = []
+        total = 0.0
+        for body in self._bodies:
+            body_loops, body_areas, body_closed = _section_shape(
+                body["shape"], origin, unit_normal
+            )
+            if not body_loops:
+                continue
+            loops.extend(body_loops)
+            areas.extend(body_areas)
+            closed_flags.append(body_closed)
+            total += _net_area(body_loops, body_areas, origin, unit_normal)
+        result = SectionResult(
+            origin=origin,
+            normal=unit_normal,
+            loops=loops,
+            areas=areas,
+            area=total,
+            closed=bool(loops) and all(closed_flags),
+        )
+        self._section = result
+        return result
+
+    def clear_section(self):
+        """Quita la sección del estado de vista."""
+        self._section = None
+
+    # -------------------------------------------------------- explosión ----
+
+    @property
+    def explode_factor(self):
+        """Factor de explosión vigente (0.0 = sin desplazamiento)."""
+        return self._explode_factor
+
+    def _compute_offsets(self):
+        """Desplazamientos (mm) por cuerpo para el factor de explosión vigente."""
+        bodies = self._bodies
+        if not bodies or self._explode_factor <= 0.0:
+            return {body["feature_id"]: (0.0, 0.0, 0.0) for body in bodies}
+        if len(bodies) == 1:
+            # Un único cuerpo: la explosión lo deja sin desplazamiento (S6).
+            return {bodies[0]["feature_id"]: (0.0, 0.0, 0.0)}
+        centroids = [body["centroid"] for body in bodies]
+        center = (
+            sum(c[0] for c in centroids) / len(centroids),
+            sum(c[1] for c in centroids) / len(centroids),
+            sum(c[2] for c in centroids) / len(centroids),
+        )
+        boxes = [body["bbox"] for body in bodies]
+        span = max(
+            max(box[3] for box in boxes) - min(box[0] for box in boxes),
+            max(box[4] for box in boxes) - min(box[1] for box in boxes),
+            max(box[5] for box in boxes) - min(box[2] for box in boxes),
+            1.0,
+        )
+        spacing = 0.5 * span * self._explode_factor
+        offsets = {}
+        for body in bodies:
+            delta = _sub(body["centroid"], center)
+            length = math.sqrt(_dot(delta, delta))
+            direction = (
+                _scale(delta, 1.0 / length) if length > 1e-9 else (1.0, 0.0, 0.0)
+            )
+            offsets[body["feature_id"]] = _scale(direction, spacing)
+        return offsets
+
+    def explode_offsets(self):
+        """Copia de `{feature_id: (dx, dy, dz)}` con los desplazamientos de vista."""
+        return dict(self._offsets)
+
+    def set_explode(self, factor):
+        """Fija el factor de explosión (estado de vista) y devuelve los offsets.
+
+        Solo cambia el estado de vista: el documento (`doc.to_dict()`) y la
+        geometría del kernel no se tocan. Con un único cuerpo los offsets son
+        nulos. Lanza `ValueError` si el factor es negativo.
+        """
+        value = float(factor)
+        if value < 0.0 or value != value:  # NaN también es inválido
+            raise ValueError("el factor de explosión debe ser >= 0 (recibido %r)" % (factor,))
+        self._explode_factor = value
+        self._offsets = self._compute_offsets()
+        return dict(self._offsets)
+
+    # ------------------------------------------------------------ render ---
+
+    def body_meshes(self):
+        """`[(feature_id, pyvista.PolyData)]` de los cuerpos, con la explosión aplicada.
+
+        Cada malla lleva `cell_data["triangle"]` con el índice de la celda dentro
+        de los triángulos del cuerpo (para resaltar una `Ref`); la identidad
+        estable es `triangle_map()`, no ese índice.
+        """
+        import pyvista as pv
+
+        meshes = []
+        for body in self._bodies:
+            offset = np.asarray(
+                self._body_offset(body["feature_id"]), dtype=float
+            )
+            vertices = body["vertices"] + offset
+            triangles = body["triangles"]
+            count = triangles.shape[0]
+            if count:
+                faces = np.hstack(
+                    [np.full((count, 1), 3, dtype=np.int64), triangles]
+                ).ravel()
+            else:
+                faces = np.zeros(0, dtype=np.int64)
+            mesh = pv.PolyData(vertices, faces)
+            mesh.cell_data["triangle"] = np.arange(count, dtype=np.int64)
+            meshes.append((body["feature_id"], mesh))
+        return meshes
+
+    def edges_polydata(self):
+        """Aristas de todos los cuerpos (con la explosión aplicada) o `None`."""
+        import pyvista as pv
+
+        if not self._edges:
+            return None
+        points = []
+        lines = []
+        offset = 0
+        for samples, _ref, feature_id in self._edges:
+            display = samples + np.asarray(
+                self._body_offset(feature_id), dtype=float
+            )
+            points.extend(display.tolist())
+            lines.append(display.shape[0])
+            lines.extend(range(offset, offset + display.shape[0]))
+            offset += display.shape[0]
+        mesh = pv.PolyData(np.asarray(points, dtype=float))
+        mesh.lines = np.asarray(lines, dtype=np.int64)
+        return mesh
+
+    def render_to_image(self, width=None, height=None):
+        """Renderiza la escena con un `Plotter(off_screen=True)` → array (H, W, 3)."""
+        import pyvista as pv
+
+        width = int(width if width is not None else self.width)
+        height = int(height if height is not None else self.height)
+        pv.OFF_SCREEN = True
+        plotter = pv.Plotter(off_screen=True, window_size=(width, height))
+        try:
+            plotter.set_background("white")
+            for _feature_id, mesh in self.body_meshes():
+                if mesh.n_cells:
+                    plotter.add_mesh(
+                        mesh,
+                        color="#c8c8c8",
+                        show_edges=True,
+                        edge_color="#606060",
+                        lighting=True,
+                    )
+            edges = self.edges_polydata()
+            if edges is not None:
+                plotter.add_mesh(edges, color="#202020", line_width=1)
+            plotter.camera_position = [
+                self._position,
+                self._focal_point,
+                self._up,
+            ]
+            plotter.camera.parallel_projection = True
+            plotter.camera.parallel_scale = self._parallel_scale
+            image = plotter.screenshot(return_img=True)
+        finally:
+            plotter.close()
+        return image
+
+
+def _net_area(loops, magnitudes, origin, normal):
+    """Área neta de una lista de contornos (exteriores menos huecos)."""
+    _n, axis_u, axis_v = _point_plane_basis(normal)
+    polygons = []
+    for polyline in loops:
+        polygons.append(
+            [
+                (_dot(_sub(point, origin), axis_u), _dot(_sub(point, origin), axis_v))
+                for point in polyline
+            ]
+        )
+    total = 0.0
+    for index, magnitude in enumerate(magnitudes):
+        depth = 0
+        probe = polygons[index][0]
+        for other, polygon in enumerate(polygons):
+            if other == index:
+                continue
+            if len(polygon) >= 3 and _point_in_polygon(probe, polygon):
+                depth += 1
+        total += magnitude if depth % 2 == 0 else -magnitude
+    return total
+
+
+def _point_segment_distance(x, y, ax, ay, bx, by):
+    """Distancia (píxeles) del punto (x, y) al segmento (a, b)."""
+    px = float(x) - ax
+    py = float(y) - ay
+    dx = bx - ax
+    dy = by - ay
+    length_sq = dx * dx + dy * dy
+    if length_sq <= 0.0:
+        return math.hypot(px, py)
+    t = max(0.0, min(1.0, (px * dx + py * dy) / length_sq))
+    return math.hypot(px - t * dx, py - t * dy)
+
+
+# --------------------------------------------------------------- Qt --------
+
+
+def _array_to_qimage(image):
+    """Convierte un array RGB (H, W, 3) de VTK en un `QImage` copiado."""
+    from PySide6 import QtGui
+
+    array = np.ascontiguousarray(image)
+    height, width = int(array.shape[0]), int(array.shape[1])
+    qimage = QtGui.QImage(
+        array.data, width, height, 3 * width, QtGui.QImage.Format_RGB888
+    )
+    return qimage.copy()
+
+
+def _build_widget_class():
+    """Define `ViewportWidget` (se importa PySide6 aquí para no cargarlo siempre)."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+
+    class ViewportWidget(QtWidgets.QWidget):
+        """Widget Qt del viewport 3D, embebible en un QMainWindow.
+
+        Uso desde `hk3d/ui/app.py`:
+
+            self.viewport_widget = ViewportWidget(doc, kernel, parent=self)
+            layout.addWidget(self.viewport_widget)
+            self.viewport_widget.refPicked.connect(self._on_ref_picked)
+            # cambiar a picking de aristas/vértices:
+            self.viewport_widget.pick_kind = "edge"
+
+        Mantiene `self.viewport` (la instancia de `Viewport` con toda la API de
+        cámara/picking/medir/sección/explosión). El render es off-screen
+        (`Plotter(off_screen=True)` + `QPainter`), por lo que no abre ninguna
+        ventana de VTK y funciona con `QT_QPA_PLATFORM=offscreen`.
+        """
+
+        #: Emitida con la `Ref` pickeada cuando el clic da sobre geometría.
+        refPicked = QtCore.Signal(object)
+
+        def __init__(
+            self,
+            document=None,
+            kernel=None,
+            width=DEFAULT_WIDTH,
+            height=DEFAULT_HEIGHT,
+            parent=None,
+        ):
+            super().__init__(parent)
+            if document is None:
+                from ..core.model import Document
+
+                document = Document(name="documento vacío")
+            if kernel is None:
+                kernel = OccBackend()
+            self.viewport = Viewport(document, kernel, width=width, height=height)
+            self.pick_kind = "face"
+            self._image = None
+            self._dirty = True
+            self.setMinimumSize(160, 120)
+            self.resize(int(width), int(height))
+
+        # -------------------------------------------------------- API ----
+
+        def set_document(self, document, kernel=None):
+            """Cambia el documento mostrado y marca la imagen como obsoleta."""
+            self.viewport.set_document(document, kernel)
+            self._invalidate()
+
+        def refresh(self):
+            """Recomputa el documento y vuelve a renderizar en el próximo repaint."""
+            self.viewport.refresh()
+            self._invalidate()
+
+        def pick_at(self, x, y, kind=None):
+            """Pickea en `(x, y)` (píxeles del widget) y emite `refPicked`."""
+            ref = self.viewport.pick(x, y, kind=kind or self.pick_kind)
+            if ref is not None:
+                self.refPicked.emit(ref)
+            return ref
+
+        def render_image(self):
+            """Imagen Qt (`QImage`) de la escena; se re-renderiza solo si cambió."""
+            if self._image is None or self._dirty:
+                image = self.viewport.render_to_image(
+                    max(1, self.viewport.width), max(1, self.viewport.height)
+                )
+                self._image = _array_to_qimage(image)
+                self._dirty = False
+            return self._image
+
+        # --------------------------------------------------- eventos ----
+
+        def _invalidate(self):
+            self._image = None
+            self._dirty = True
+            self.update()
+
+        def resizeEvent(self, event):
+            size = event.size()
+            self.viewport.set_size(max(1, size.width()), max(1, size.height()))
+            self._invalidate()
+            super().resizeEvent(event)
+
+        def paintEvent(self, event):
+            painter = QtGui.QPainter(self)
+            try:
+                painter.drawImage(0, 0, self.render_image())
+            finally:
+                painter.end()
+
+        def mousePressEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton:
+                position = event.position() if hasattr(event, "position") else event.pos()
+                self.pick_at(float(position.x()), float(position.y()))
+            super().mousePressEvent(event)
+
+    ViewportWidget.__qualname__ = "ViewportWidget"
+    return ViewportWidget
+
+
+ViewportWidget = _build_widget_class()
