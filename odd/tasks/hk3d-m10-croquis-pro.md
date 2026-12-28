@@ -135,3 +135,22 @@ sweep, superficies y espesor, trim/extend de curvas, patrones en el croquis.
   r 7 → 12, campo vacío conserva 13), croquis en cara (origen z=0, normal ±Z). Suite:
   `Ran 487 tests OK`. **M11 rebanada 1 (planos + croquis en cara) VEREDICTO: OK**; sigue loft /
   sweep / superficies.
+
+- **L8** (padre, cierre de pendientes — M11b + fix + git): **loft y sweep**:
+  `hk3d/kernel/occ.py::loft(sections)` (BRepOffsetAPI_ThruSections, secciones = lista de
+  puntos o caras vía `_alambre_de`) y `sweep(profile, path_points)` (BRepOffsetAPI_MakePipe);
+  features `hk3d/features/loft.py` (`LoftImpl`, inputs = 2+ croquis en orden de `ctx.refs` — no
+  usa `geometry_inputs` porque descarta los perfiles-lista) y `sweep.py` (`SweepImpl`, params
+  `path` = [[x,y,z],...]); registradas en `features/__init__.py` y agregadas a `feature_dsl.TIPOS`.
+  **Fix de `revolve_profile`**: el perfil (r,z) se ubica en el plano que CONTIENE el eje
+  (`_perpendicular_a(direction)`), así `axis_origin` puede estar en cualquier punto 3D (antes:
+  eje fuera del plano del perfil → toroide). `shapes.as_face` tolera `TopoDS_Shape` genérico.
+  Tests `tests/test_features_loft_sweep.py` (5): loft 20×20 → 10×10 a 20 mm de altura = 4666.7 mm³
+  (h/3·(A1+A2+√(A1·A2))), sweep cuadrado 10×10 por 20 mm = 2000 mm³, revolve con eje en (20,20)
+  = π·25·20 y centroide (20,20). Suite: `Ran 492 tests OK`.
+  **Git**: `git init -b main` en HK3D con `.gitignore` (.venv, __pycache__, estudios, logs,
+  backups) y 15 commits por unidad de trabajo (core, kernel, sketch, features, fea, io, cam+dibujo,
+  ui, ai, assembly, tests, docs, examples, launcher). 147 archivos versionados.
+  **M11b (loft, sweep, revolve con eje arbitrario) VEREDICTO: OK.** Pendiente: superficies con
+  espesor, boolean de superficies, NURBS con puntos de control editables, evidencia del LLM real
+  de M7.
