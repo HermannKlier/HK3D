@@ -663,46 +663,46 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         # Herramientas de dibujo libre (M9): setean la herramienta del mouse.
         self.action_tool_rectangle = self._make_action(
-            "Rectángulo", lambda: self.sketch_panel.set_tool("rectangle")
+            "Rectángulo", lambda: self._pick_tool("rectangle")
         )
         self.action_tool_line = self._make_action(
-            "Línea", lambda: self.sketch_panel.set_tool("line")
+            "Línea", lambda: self._pick_tool("line")
         )
         self.action_tool_polyline = self._make_action(
-            "Polilínea", lambda: self.sketch_panel.set_tool("polyline")
+            "Polilínea", lambda: self._pick_tool("polyline")
         )
         self.action_tool_circle = self._make_action(
-            "Círculo", lambda: self.sketch_panel.set_tool("circle")
+            "Círculo", lambda: self._pick_tool("circle")
         )
         self.action_tool_arc = self._make_action(
-            "Arco", lambda: self.sketch_panel.set_tool("arc")
+            "Arco", lambda: self._pick_tool("arc")
         )
         self.action_tool_point = self._make_action(
-            "Punto", lambda: self.sketch_panel.set_tool("point")
+            "Punto", lambda: self._pick_tool("point")
         )
         self.action_tool_rect3 = self._make_action(
-            "Rectángulo 3 puntos", lambda: self.sketch_panel.set_tool("rect3")
+            "Rectángulo 3 puntos", lambda: self._pick_tool("rect3")
         )
         self.action_tool_polygon = self._make_action(
-            "Polígono", lambda: self.sketch_panel.set_tool("polygon")
+            "Polígono", lambda: self._pick_tool("polygon")
         )
         self.action_tool_slot = self._make_action(
-            "Ranura", lambda: self.sketch_panel.set_tool("slot")
+            "Ranura", lambda: self._pick_tool("slot")
         )
         self.action_tool_spline = self._make_action(
-            "Spline", lambda: self.sketch_panel.set_tool("spline")
+            "Spline", lambda: self._pick_tool("spline")
         )
         self.action_tool_ellipse = self._make_action(
-            "Elipse", lambda: self.sketch_panel.set_tool("ellipse")
+            "Elipse", lambda: self._pick_tool("ellipse")
         )
         self.action_tool_trim = self._make_action(
-            "Recortar", lambda: self.sketch_panel.set_tool("trim")
+            "Recortar", lambda: self._pick_tool("trim")
         )
         self.action_tool_offset = self._make_action(
-            "Desfase", lambda: self.sketch_panel.set_tool("offset")
+            "Desfase", lambda: self._pick_tool("offset")
         )
         self.action_tool_mirror = self._make_action(
-            "Espejo", lambda: self.sketch_panel.set_tool("mirror")
+            "Espejo", lambda: self._pick_tool("mirror")
         )
         self.action_close_polyline = self._make_action(
             "Cerrar polilínea", lambda: self.sketch_panel.close_polyline()
@@ -711,7 +711,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "Deshacer último trazo", lambda: self.sketch_panel.undo_last()
         )
         self.action_tool_select = self._make_action(
-            "Seleccionar", lambda: self.sketch_panel.set_tool("select")
+            "Seleccionar", lambda: self._pick_tool("select")
         )
         self.action_delete_selected = self._make_action(
             "Borrar seleccionado", lambda: (self.sketch_panel.delete_selected(), self.solve_sketch())
@@ -1039,6 +1039,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_sketch_focus(True)
         self.statusBar().showMessage("croquis nuevo: %s" % feature.id)
         return feature.id
+
+    def _pick_tool(self, name):
+        """Elige una herramienta de croquis; crea el croquis si no hay uno abierto."""
+        panel = self._require_active_sketch()
+        panel.set_tool(name)
+        return name
 
     def _require_active_sketch(self):
         fid = self.active_sketch_id

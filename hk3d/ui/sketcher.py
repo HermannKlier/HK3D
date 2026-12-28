@@ -840,6 +840,8 @@ class SketchPanel(QtWidgets.QWidget):
 
     def _on_canvas_click(self, x, y):
         """Despacha el clic del lienzo a los slots públicos de edición."""
+        if self.sketch is None:
+            return None
         self._require_sketch()
         x, y = float(x), float(y)
         if self._tool == "rectangle":
