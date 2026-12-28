@@ -1,0 +1,11 @@
+#!/bin/bash
+# Arrancador de la app HK3D (doble clic desde Finder).
+# Resuelve el directorio del proyecto (HK3D.app está en la raíz del proyecto)
+# y ejecuta la app de escritorio con el Python del venv.
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$APP_DIR"
+
+# Sin argumentos: la app muestra la pantalla de inicio ("¿Qué deseás crear?").
+exec "$APP_DIR/.venv/bin/python" -m hk3d.ui.app "$@" >> "$APP_DIR/hk3d-app.log" 2>&1
