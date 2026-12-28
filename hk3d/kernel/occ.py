@@ -521,34 +521,49 @@ class OccBackend(object):
             raise KernelError("sew", "OCCT falló: %s" % (exc,))
         if resultado is None:
             raise KernelError("sew", "la costura no produjo forma")
-        from OCP.TopoDS import TopoDS
+        from OCP.BRep import BRep_Builder
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+        from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator
+
+        def _a_solido(capa):
+            """Sólido si la lámina cerrada cierra; None si no."""
+            if not capa.Closed():
+                return None
+            try:
+                maker = BRepBuilderAPI_MakeSolid(capa)
+            except Exception:
+                return None
+            return maker.Solid() if maker.IsDone() else None
 
         tipo = shape_kind(resultado)
         if tipo == "shell":
-            capa = TopoDS.Shell(resultado)
-            if capa.Closed():
-                try:
-                    maker = BRepBuilderAPI_MakeSolid(capa)
-                    if maker.IsDone():
-                        resultado = maker.Solid()
-                except Exception:
-                    pass
+            solido = _a_solido(TopoDS.Shell(resultado))
+            if solido is not None:
+                resultado = solido
         elif tipo == "compound":
-            # Sewing puede envolver la lámina cerrada en un compound.
-            from OCP.TopAbs import TopAbs_SHELL
-            from OCP.TopExp import TopExp_Explorer
-            from OCP.TopoDS import TopoDS as _TopoDS
-
-            explorador = TopExp_Explorer(resultado, TopAbs_SHELL)
-            if explorador.More():
-                capa = _TopoDS.Shell(explorador.Current())
-                if capa.Closed():
-                    try:
-                        maker = BRepBuilderAPI_MakeSolid(capa)
-                        if maker.IsDone():
-                            resultado = maker.Solid()
-                    except Exception:
-                        pass
+            # Preserva TODOS los componentes: convierte cada lámina cerrada en
+            # sólido y conserva caras y láminas abiertas (hallazgo R3-001).
+            iterador = TopoDS_Iterator(resultado, False, False)
+            piezas = []
+            cambio = False
+            while iterador.More():
+                hijo = iterador.Value()
+                if shape_kind(hijo) == "shell":
+                    solido = _a_solido(TopoDS.Shell(hijo))
+                    if solido is not None:
+                        piezas.append(solido)
+                        cambio = True
+                        iterador.Next()
+                        continue
+                piezas.append(hijo)
+                iterador.Next()
+            if cambio:
+                compuesto = TopoDS_Compound()
+                constructor = BRep_Builder()
+                constructor.MakeCompound(compuesto)
+                for pieza in piezas:
+                    constructor.Add(compuesto, pieza)
+                resultado = compuesto
         return self._check("sew", resultado)
 
     def thicken(self, surface, thickness, direction="out"):

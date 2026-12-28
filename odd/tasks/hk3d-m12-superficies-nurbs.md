@@ -42,8 +42,8 @@ Después de M12 el foco vuelve al croquis.
   Test: `tests/test_features_surfaces.py`.
 
 - **S4 — Curva NURBS con puntos de control en el croquis**: `hk3d/nurbs.py` expone
-  `nurbs_eval(control_points, degree, weights, t)` y `nurbs_weights(control_points,
-  weights)` (De Boor racional, `t` en `[0, 1]`, clamp en los extremos, `Hk3dError` si
+  `nurbs_eval(control_points, degree, t, weights=None)` y
+  `nurbs_weights(control_points, weights=None)` (De Boor racional, `t` en `[0, 1]`, clamp en los extremos, `Hk3dError` si
   `degree < 1` o `len(control_points) < degree + 1`). Entidad de croquis `nurbs` con
   `control_points` (lista de ids de punto), `degree`, `weights` opcionales y `closed`:
   - Bézier cúbica con control [(0,0),(0,10),(10,10),(10,0)]: t=0.5 →
@@ -60,7 +60,7 @@ Después de M12 el foco vuelve al croquis.
 
 - **S5 — Superficie NURBS**: feature `nurbs_surface` con parámetros `control_points`
   (grilla m×n de `[x,y,z]`), `degree_u`, `degree_v` y `weights` opcional (m×n);
-  `hk3d/nurbs.py::nurbs_surface_eval(grid, degree_u, degree_v, weights, u, v)` y
+  `hk3d/nurbs.py::nurbs_surface_eval(grid, degree_u, degree_v, u, v, weights=None)` y
   `nurbs_surface_area` (integración de Gauss 8×8). Devuelve una cara OCCT:
   - grilla 2×2 con grado (1,1), cuatro esquinas (0,0,0),(10,0,0),(0,10,0),(10,10,0) →
     área 100.0 mm² (±0.1 %) y `validate` verdadero;

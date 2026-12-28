@@ -22,6 +22,7 @@ __all__ = [
     "nurbs_knots",
     "nurbs_surface_area",
     "nurbs_surface_eval",
+    "nurbs_weights",
 ]
 
 
@@ -67,6 +68,19 @@ def _validar_pesos(cantidad, weights):
             % (cantidad, cantidad, len(pesos))
         )
     return pesos
+
+
+def nurbs_weights(control_points, weights=None):
+    """Pesos racionales validados: un float por punto de control (1.0 si faltan).
+
+    Lanza `Hk3dError` si la cantidad de pesos no coincide con la de puntos de
+    control o si algún peso no es numérico.
+    """
+    try:
+        cantidad = len(control_points)
+    except TypeError:
+        raise Hk3dError("puntos de control NURBS inválidos: %r" % (control_points,))
+    return _validar_pesos(cantidad, weights)
 
 
 # --------------------------------------------------------------- nudos ------

@@ -10,7 +10,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from hk3d.core.errors import Hk3dError  # noqa: E402
-from hk3d.nurbs import nurbs_eval  # noqa: E402
+from hk3d.nurbs import nurbs_eval, nurbs_weights  # noqa: E402
 
 
 class NurbsEvalTest(unittest.TestCase):
@@ -55,6 +55,12 @@ class NurbsEvalTest(unittest.TestCase):
     def test_pesos_de_longitud_distinta(self):
         with self.assertRaises(Hk3dError):
             nurbs_eval(self.BEZIER, 3, 0.5, weights=[1.0, 1.0])
+
+    def test_nurbs_weights_publico(self):
+        self.assertEqual(nurbs_weights([(0.0, 0.0), (1.0, 1.0)]), [1.0, 1.0])
+        self.assertEqual(nurbs_weights([(0.0, 0.0), (1.0, 1.0)], [2.0, 3.0]), [2.0, 3.0])
+        with self.assertRaises(Hk3dError):
+            nurbs_weights([(0.0, 0.0), (1.0, 1.0)], [1.0])
 
 
 if __name__ == "__main__":

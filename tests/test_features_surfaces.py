@@ -252,6 +252,16 @@ class SewTest(unittest.TestCase):
         self.assertAlmostEqual(kernel.volume(forma), 1000.0, delta=1000.0 * 0.001)
         self.assertTrue(kernel.validate(forma))
 
+    def test_sew_preserva_varios_componentes(self):
+        kernel = OccBackend()
+        caras_a = unique_subshapes(kernel.make_box(10.0, 10.0, 10.0), "face")
+        caja_b = kernel.place(kernel.make_box(10.0, 10.0, 10.0), origin=(50.0, 0.0, 0.0))
+        caras_b = unique_subshapes(caja_b, "face")
+        forma = kernel.sew(list(caras_a) + list(caras_b))
+        self.assertEqual(len(unique_subshapes(forma, "face")), 12)
+        self.assertAlmostEqual(kernel.area(forma), 1200.0, delta=1200.0 * 0.001)
+        self.assertAlmostEqual(kernel.volume(forma), 2000.0, delta=2000.0 * 0.001)
+
     def test_sew_mantos_apilados(self):
         doc = Document(name="sew-mantos")
         abajo = _manto(doc, 0.0, 20.0, nombre="abajo")
