@@ -1,0 +1,226 @@
+{
+  "format": "hk3d/1",
+  "document": {
+    "id": "45405332-cb2d-4e79-948f-559c6d1bfaa3",
+    "name": "viga M1 (A36)",
+    "version": 0,
+    "parameters": {
+      "L": 254.0,
+      "B": 25.4,
+      "H": 25.4
+    },
+    "features": [
+      {
+        "id": "218fd066-878b-4c1c-abd7-c34083154a43",
+        "type": "sketch",
+        "name": "Croquis 25.4x25.4",
+        "params": {
+          "plane": {
+            "name": "XY",
+            "origin": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "normal": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "x_axis": [
+              1.0,
+              0.0,
+              0.0
+            ]
+          },
+          "points": [
+            {
+              "kind": "point",
+              "id": "p0",
+              "x": 0.0,
+              "y": 0.0,
+              "fixed": true
+            },
+            {
+              "kind": "point",
+              "id": "p1",
+              "x": 25.799999999999997,
+              "y": 0.5,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p2",
+              "x": 26.0,
+              "y": -0.4,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p3",
+              "x": 25.7,
+              "y": 25.799999999999997,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p4",
+              "x": 25.0,
+              "y": 25.9,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p5",
+              "x": -0.3,
+              "y": 26.0,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p6",
+              "x": 0.4,
+              "y": 24.9,
+              "fixed": false
+            },
+            {
+              "kind": "point",
+              "id": "p7",
+              "x": -0.5,
+              "y": 0.3,
+              "fixed": false
+            }
+          ],
+          "entities": [
+            {
+              "kind": "line",
+              "id": "L1",
+              "p1": "p0",
+              "p2": "p1"
+            },
+            {
+              "kind": "line",
+              "id": "L2",
+              "p1": "p2",
+              "p2": "p3"
+            },
+            {
+              "kind": "line",
+              "id": "L3",
+              "p1": "p4",
+              "p2": "p5"
+            },
+            {
+              "kind": "line",
+              "id": "L4",
+              "p1": "p6",
+              "p2": "p7"
+            }
+          ],
+          "constraints": [
+            {
+              "id": "c1",
+              "type": "coincident",
+              "points": [
+                "p1",
+                "p2"
+              ]
+            },
+            {
+              "id": "c2",
+              "type": "coincident",
+              "points": [
+                "p3",
+                "p4"
+              ]
+            },
+            {
+              "id": "c3",
+              "type": "coincident",
+              "points": [
+                "p5",
+                "p6"
+              ]
+            },
+            {
+              "id": "c4",
+              "type": "coincident",
+              "points": [
+                "p7",
+                "p0"
+              ]
+            },
+            {
+              "id": "c5",
+              "type": "horizontal",
+              "points": [
+                "p0",
+                "p1"
+              ]
+            },
+            {
+              "id": "c6",
+              "type": "horizontal",
+              "points": [
+                "p4",
+                "p5"
+              ]
+            },
+            {
+              "id": "c7",
+              "type": "vertical",
+              "points": [
+                "p2",
+                "p3"
+              ]
+            },
+            {
+              "id": "c8",
+              "type": "vertical",
+              "points": [
+                "p6",
+                "p7"
+              ]
+            },
+            {
+              "id": "c9",
+              "type": "distance",
+              "points": [
+                "p0",
+                "p1"
+              ],
+              "value": "B"
+            },
+            {
+              "id": "c10",
+              "type": "distance",
+              "points": [
+                "p2",
+                "p3"
+              ],
+              "value": "H"
+            }
+          ],
+          "B": "B",
+          "H": "H"
+        },
+        "inputs": []
+      },
+      {
+        "id": "1e4d004a-3dfe-486d-a4af-9f5b2b2edfd0",
+        "type": "extrude",
+        "name": "Viga 254 mm",
+        "params": {
+          "depth": "L"
+        },
+        "inputs": [
+          {
+            "feature_id": "218fd066-878b-4c1c-abd7-c34083154a43",
+            "topo_id": "profile",
+            "kind": "face"
+          }
+        ]
+      }
+    ]
+  }
+}
