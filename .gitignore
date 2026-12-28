@@ -1,0 +1,15 @@
+# Entorno y artefactos de Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Salidas de ejecuciones locales
+estudios/
+hk3d-app.log
+00000.log
+.DS_Store
+
+# Copias de seguridad / temporales
+backups/
+*.bak
