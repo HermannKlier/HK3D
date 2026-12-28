@@ -22,6 +22,8 @@ Depende de: hk3d/core/errors.py (Hk3dError) y stdlib (`dataclasses`).
 """
 
 import uuid
+import math
+
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
@@ -34,6 +36,7 @@ __all__ = [
     "Point",
     "Sketch",
     "Nurbs",
+    "arc_points",
     "Spline",
     "default_plane",
     "entity_from_dict",
@@ -363,6 +366,34 @@ def entity_from_dict(data):
     if cls is None:
         raise Hk3dError("tipo de entidad desconocido: %r" % (kind,))
     return cls.from_dict(data)
+
+
+def arc_points(center, start, end, samples=12):
+    """Puntos de un arco CCW de `start` a `end` alrededor de `center` (M13b).
+
+    El barrido va en sentido antihorario desde el ángulo de `start` hasta el de
+    `end`; si ambos coinciden se recorre el círculo completo. Devuelve
+    `samples + 1` puntos (incluye inicio y fin) en mm.
+    """
+    cx, cy = float(center[0]), float(center[1])
+    sx, sy = float(start[0]), float(start[1])
+    ex, ey = float(end[0]), float(end[1])
+    radio = math.hypot(sx - cx, sy - cy)
+    if radio <= 0.0:
+        return [(cx, cy)]
+    inicio = math.atan2(sy - cy, sx - cx)
+    fin = math.atan2(ey - cy, ex - cx)
+    barrido = (fin - inicio) % (2.0 * math.pi)
+    if barrido <= 1.0e-12:
+        barrido = 2.0 * math.pi
+    cantidad = max(1, int(samples))
+    return [
+        (
+            cx + radio * math.cos(inicio + barrido * indice / cantidad),
+            cy + radio * math.sin(inicio + barrido * indice / cantidad),
+        )
+        for indice in range(cantidad + 1)
+    ]
 
 
 # ---------------------------------------------------------------- croquis ---

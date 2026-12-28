@@ -29,7 +29,7 @@ import math
 from ..core.errors import Hk3dError
 from ..core.graph import register_impl
 from ..core.model import Result
-from .entities import Circle, Line, Nurbs, Sketch, Spline
+from .entities import Arc, Circle, Line, Nurbs, Sketch, Spline, arc_points
 from .solver import solve
 
 __all__ = ["SketchFeatureImpl", "closed_outer_contour", "sketch_profile"]
@@ -173,6 +173,19 @@ def closed_loops(sketch, points, radii=None, tol=POINT_TOL):
             v = node_of(second)
             if u != v and (u, v) not in edges and (v, u) not in edges:
                 edges.append((u, v))
+        elif isinstance(entity, Arc):
+            centro = points.get(str(entity.center))
+            inicio = points.get(str(entity.start))
+            fin = points.get(str(entity.end))
+            if centro is None or inicio is None or fin is None:
+                continue
+            # 48 tramos por arco: el área del polígono queda dentro de 1e-3 mm² del sector.
+            muestreo = arc_points(centro, inicio, fin, samples=48)
+            nodos = [node_of(punto) for punto in muestreo]
+            for indice in range(len(nodos) - 1):
+                u, v = nodos[indice], nodos[indice + 1]
+                if u != v and (u, v) not in edges and (v, u) not in edges:
+                    edges.append((u, v))
         elif isinstance(entity, Nurbs) and getattr(entity, "closed", False):
             muestreo = _muestrear_nurbs_cerrada(entity, points)
             nodos = [node_of(punto) for punto in muestreo]
