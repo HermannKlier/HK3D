@@ -20,6 +20,8 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopAbs import (
+    TopAbs_COMPSOLID,
+    TopAbs_COMPOUND,
     TopAbs_EDGE,
     TopAbs_FACE,
     TopAbs_SHELL,
@@ -289,6 +291,32 @@ def shape_bbox(shape) -> BBox:
         float(box.GetYMax()),
         float(box.GetZMax()),
     )
+
+
+#: Nombre legible de cada tipo topológico de OCCT.
+_TOPABS_NAMES = {
+    TopAbs_SOLID: "solid",
+    TopAbs_SHELL: "shell",
+    TopAbs_FACE: "face",
+    TopAbs_WIRE: "wire",
+    TopAbs_EDGE: "edge",
+    TopAbs_VERTEX: "vertex",
+    TopAbs_COMPOUND: "compound",
+    TopAbs_COMPSOLID: "compsolid",
+}
+
+
+def shape_kind(shape) -> str:
+    """Tipo topológico del shape: "solid", "shell", "face", "compound", ...
+
+    Distingue una lámina abierta (``"shell"``/``"face"``) de un sólido: el
+    "volumen" de GProp sobre una lámina abierta no es cero, así que no sirve
+    para distinguirlos.
+    """
+    shape_type = getattr(shape, "ShapeType", None)
+    if shape_type is None:
+        raise TypeError("shape_kind espera una forma del kernel, no %r" % (type(shape),))
+    return _TOPABS_NAMES.get(shape_type(), "other")
 
 
 def shape_volume(shape) -> float:
