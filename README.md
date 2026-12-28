@@ -1,44 +1,48 @@
 # HK3D
 
-Aplicación propia de modelado 3D, mallado y simulación de esfuerzos (FEA),
-con salida a impresión 3D y CAM. **Orquesta motores libres; no los reescribe:**
+**App propia de modelado 3D paramétrico, mallado, FEA, CAM e impresión 3D**, con
+núcleo propio sobre **OCCT** y motores libres invocados por subproceso.
 
-| Función | Motor | Estado |
-|---|---|---|
-| Geometría paramétrica / kernel B-rep | FreeCAD 26.3 headless (`freecadcmd`) | M1 |
-| Mallado | Gmsh 5.0 (API Python, kernel OCC, tet10) | M1 |
-| Solver FEA | CalculiX `ccx` 2.23 (bundled en FreeCAD) | M1 |
-| Post-proceso | parser `.frd` propio + numpy | M1 |
-| CAM (G-code CNC) | FreeCAD Path | hito posterior |
-| Impresión 3D | OrcaSlicer / CuraEngine CLI | hito posterior |
+Repo: <https://github.com/HermannKlier/HK3D>
 
-## M1 — pipeline headless validado
+| Función | Motor |
+|---|---|
+| Kernel B-rep, features, TopoId (naming persistente) | **OCCT 8.0 vía OCP**, en proceso (código propio) |
+| Croquis 2D con restricciones | solver propio (scipy `least_squares`, Jacobiano analítico, 11 restricciones) |
+| Mallado | Gmsh 5.0 por **subproceso CLI** (tetraedros C3D10) |
+| Solver FEA | CalculiX `ccx` 2.23 por subproceso (verificación vs. Navier ±20 %) |
+| Post-proceso | parser `.frd` propio + numpy |
+| Impresión 3D | OrcaSlicer 2.5 CLI → G-code + chequeo de imprimibilidad (overhang/pared/puentes) |
+| CAM | FreeCAD Path por subproceso |
+| Planos | HLR de OCCT → SVG / PDF |
+| IA | servidor MCP propio (stdio), DSL de features (nunca malla), reparación y optimización con FEA |
 
-Viga en voladizo 254×25.4×25.4 mm, carga de 1000 N en la punta, acero A36.
+## Arranque rápido
 
-```
-FreeCAD (STEP) → Gmsh (tet10) → CalculiX (estático lineal) → resultados
-```
-
-Verificación contra solución analítica de Navier (tolerancia ±20%):
-
-| Magnitud | FEM | Navier | Error |
-|---|---|---|---|
-| Deflexión máx. | 0.790 mm | 0.787 mm | 0.4% |
-| von Mises máx. | 100.2 MPa | 93.0 MPa | 7.8% |
-
-## Uso
+**App de escritorio**: doble clic en `HK3D.app` (macOS) → pantalla de inicio *"¿Qué deseás crear?"*.
+Alternativa por consola:
 
 ```sh
 cd HK3D
 source .venv/bin/activate
-python examples/viga_m1.py            # M1: freecadcmd + Gmsh + CalculiX
+python -m hk3d.ui.app                      # ventana (pantalla de inicio)
+python -m hk3d.ui.app ejemplos/viga_m3.hk3d   # abre un documento
+```
+
+**Ejemplos y tests**:
+
+```sh
+python examples/viga_m1.py            # M1: FreeCAD → Gmsh → CalculiX → post
 python examples/viga_parametrica.py   # M3: croquis + extrude + STEP reimportado
 python examples/viga_m6.py            # M6: STL → imprimibilidad → G-code (OrcaSlicer)
 python examples/viga_m7.py "viga de 300 mm que aguante 2 kN"   # M7: NL → features → FEA
-python examples/ensamble_m8.py        # M8: placa+pasador, joint y variante por tabla
-python -m unittest discover -s tests  # 183 tests
+python examples/ensamble_m8.py        # M8: placa + pasador, joint y variante por tabla
+python -m unittest discover -s tests  # 497 tests
 ```
+
+**Motores externos**: `gmsh` (Homebrew), `ccx`/`freecadcmd` (bundle de FreeCAD),
+`OrcaSlicer` (app). Rutas configurables con `HK3D_FREECAD_BIN`, `HK3D_GMSH_BIN`,
+`HK3D_ORCASLICER_BIN`. Guía de uso de la interfaz: `docs/GUIA-RAPIDA.md`.
 
 Rutas a los motores se sobreescriben con `HK3D_FREECAD_BIN` (bundle FreeCAD)
 y `HK3D_WORKDIR` (directorio de estudios; por defecto `HK3D/estudios/`).
