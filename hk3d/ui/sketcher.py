@@ -259,14 +259,30 @@ class _SketchCanvas(QtWidgets.QWidget):
 
     # ---------------------------------------------------------- vista ----
 
+    #: Extensión mínima de la vista (mm): evita que la escala explote cuando
+    #: el croquis tiene uno o dos puntos casi coincidentes.
+    SPAN_MINIMO_MM = 100.0
+
     def bounds(self):
-        """Caja del croquis `(xmin, ymin, xmax, ymax)` en mm (con respaldo)."""
+        """Caja de la vista `(xmin, ymin, xmax, ymax)` en mm, estable.
+
+        Se centra en el croquis pero nunca baja de `SPAN_MINIMO_MM` de lado: así
+        el mapeo píxel → mm no se dispara al empezar a dibujar.
+        """
+        minimo = float(self.SPAN_MINIMO_MM)
         points = self._panel.display_points()
         if not points:
-            return (-5.0, -5.0, 5.0, 5.0)
-        xs = [position[0] for position in points.values()]
-        ys = [position[1] for position in points.values()]
-        return (min(xs), min(ys), max(xs), max(ys))
+            mitad = minimo / 2.0
+            return (-mitad, -mitad, mitad, mitad)
+        xs = [float(position[0]) for position in points.values()]
+        ys = [float(position[1]) for position in points.values()]
+        xmin, xmax = min(xs), max(xs)
+        ymin, ymax = min(ys), max(ys)
+        extension = max(xmax - xmin, ymax - ymin, minimo)
+        centro_x = 0.5 * (xmin + xmax)
+        centro_y = 0.5 * (ymin + ymax)
+        mitad = extension / 2.0
+        return (centro_x - mitad, centro_y - mitad, centro_x + mitad, centro_y + mitad)
 
     def _transform(self):
         xmin, ymin, xmax, ymax = self.bounds()
