@@ -105,8 +105,18 @@ class FilletEnPanelTest(unittest.TestCase):
         self.assertAlmostEqual(centro[0], 5.0, places=6)
         self.assertAlmostEqual(centro[1], 5.0, places=6)
         inicio = mapa[str(arcos[0].start)]
-        self.assertAlmostEqual(inicio[0], 5.0, places=6)
-        self.assertAlmostEqual(inicio[1], 0.0, places=6)
+        fin = mapa[str(arcos[0].end)]
+        # El arco se orienta CCW de start a end con el barrido corto (90°).
+        self.assertEqual(
+            {tuple(round(c, 6) for c in inicio), tuple(round(c, 6) for c in fin)},
+            {(0.0, 5.0), (5.0, 0.0)},
+        )
+        import math
+
+        a0 = math.atan2(inicio[1] - centro[1], inicio[0] - centro[0])
+        a1 = math.atan2(fin[1] - centro[1], fin[0] - centro[0])
+        barrido = math.degrees((a1 - a0) % (2.0 * math.pi))
+        self.assertAlmostEqual(barrido, 90.0, places=6)
         self.assertEqual(panel.solve().converged, True)
 
     def test_add_fillet_con_radio_invalido_falla(self):

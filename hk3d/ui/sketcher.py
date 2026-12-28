@@ -77,7 +77,7 @@ import math
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..core.errors import Hk3dError
-from ..sketch.entities import Arc, Circle, Line, Point, Sketch, Spline
+from ..sketch.entities import Arc, Circle, Line, Point, Sketch, Spline, arc_points
 from ..sketch.solver import CONSTRAINT_TYPES, SolveResult, solve
 
 __all__ = [
@@ -653,8 +653,13 @@ class _SketchCanvas(QtWidgets.QWidget):
                 end = points.get(str(entity.end))
                 if center is None or start is None or end is None:
                     continue
-                self._paint_segment(painter, points, entity.start, entity.center)
-                self._paint_segment(painter, points, entity.center, entity.end)
+                muestreo = arc_points(center, start, end, samples=24)
+                pixeles = [self.world_to_pixel(x, y) for x, y in muestreo]
+                camino = QtGui.QPainterPath()
+                camino.moveTo(QtCore.QPointF(*pixeles[0]))
+                for pixel in pixeles[1:]:
+                    camino.lineTo(QtCore.QPointF(*pixel))
+                painter.drawPath(camino)
             elif isinstance(entity, Spline):
                 for index in range(len(entity.points) - 1):
                     self._paint_segment(
@@ -1969,7 +1974,17 @@ class SketchPanel(QtWidgets.QWidget):
         centro_id = self.add_point(resultado["center"][0], resultado["center"][1])
         tangente_a = self.add_point(resultado["tangent_a"][0], resultado["tangent_a"][1])
         tangente_b = self.add_point(resultado["tangent_b"][0], resultado["tangent_b"][1])
-        arco_id = self.add_arc(centro_id, tangente_a, tangente_b)
+        # El arco se orienta CCW de start a end: se elige el orden que barre el
+        # ángulo corto (el interior de la esquina), que es el que dibuja el
+        # redondeo.
+        cx, cy = resultado["center"]
+        ax, ay = resultado["tangent_a"]
+        bx, by = resultado["tangent_b"]
+        cruz = (ax - cx) * (by - cy) - (ay - cy) * (bx - cx)
+        if cruz < 0.0:
+            arco_id = self.add_arc(centro_id, tangente_b, tangente_a)
+        else:
+            arco_id = self.add_arc(centro_id, tangente_a, tangente_b)
         for linea, tangente in ((linea_a, tangente_a), (linea_b, tangente_b)):
             if str(linea.p1) == str(resultado["vertex_id"]):
                 linea.p1 = str(tangente)

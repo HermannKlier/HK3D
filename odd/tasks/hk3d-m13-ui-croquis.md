@@ -74,6 +74,20 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   actual (faces/edges/vertex).
   Test: `tests/test_ui_plane_pick.py`, `tests/test_ui_app.py` (sin romper los actuales).
 
+- **S6 — Arcos en el contorno cerrado (M13b)**: `hk3d/sketch/entities.py::arc_points(center,
+  start, end, samples=12)` muestrea un arco **CCW** de `start` a `end` alrededor del centro
+  (inicio == fin → círculo completo, `samples + 1` puntos). `closed_loops`
+  (`hk3d/sketch/feature.py`) incluye las entidades `Arc` con 48 tramos por arco, así que un
+  croquis redondeado cierra como perfil:
+  - cuadrado 20×20 con un redondeo r=5 en la esquina inferior izquierda → área del contorno
+    400 − (25 − π·25/4) = 394.634954 mm² (±0.05); extrusión de 10 mm → volumen
+    3946.34954 mm³ (±0.2 %);
+  - el cuadrado sin redondeo conserva su área 400.0 mm² (±0.01);
+  - `SketchPanel.add_fillet` orienta el `Arc` para que el barrido CCW sea el corto
+    (π − θ = 90° en una esquina recta) y el lienzo pinta el arco como curva (no como las
+    dos rectas inicio→centro→fin).
+  Test: `tests/test_sketch_arcs_profile.py`.
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -84,6 +98,9 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T5 (S6) `arc_points`, `Arc` en `closed_loops`, orientación CCW del redondeo, pintado
+  curvo del arco — hecho (5 tests en `test_sketch_arcs_profile.py`; diferencial de
+  `closed_loops` con polígono/círculo/spline cerrada sin cambios).
 
 ## Log
 
@@ -96,8 +113,12 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   cercano a la cámara) y `pick_view_cube` recorre las caras visibles ordenadas por
   profundidad. `Viewport.reset_camera()` sobre documento vacío deja `parallel_scale`
   casi nulo (1.1e-6) → los tests fijan la cámara con `set_camera`.
-- L4 (2026-12-28, pendiente): `closed_loops` (`hk3d/sketch/feature.py`) no incluye las
-  entidades `Arc`, así que un contorno redondeado no se puede extruir todavía.
+- L4 (2026-12-28, pendiente original, resuelto en M13b/S6): `closed_loops` no incluía las
+  entidades `Arc`; ahora sí (48 tramos por arco → área dentro de 1e-3 mm² del sector).
+- L6 (2026-12-28, evidencia M13b): un arco de 12 tramos subestima el área del cuarto de
+  círculo en 0.056 mm² (error de cuerda); con 48 tramos queda en ~1e-3 mm². La
+  orientación del `Arc` del redondeo es CCW de `start` a `end`: si el producto cruz da
+  negativo, `add_fillet` invierte start/end para barrer el ángulo corto (π − θ).
 - L2 (2026-12-28, referencia visual de L1): Fusion 360 — pestaña CREAR con Línea,
   Rectángulo, Círculo, Arco, Polígono, Ranura, Spline, Elipse; MODIFICAR con Recortar,
   Desfase, Espejo, Redondeo; RESTRICCIONES; vista 3D con planos de origen XY/XZ/YZ
