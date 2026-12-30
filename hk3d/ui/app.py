@@ -1036,11 +1036,7 @@ class MainWindow(QtWidgets.QMainWindow):
         panel = self.sketch_panel
         if panel.sketch is None:
             return None
-        ident = panel.delete_selection()
-        if ident is None:
-            return None
-        self.solve_sketch()
-        return ident
+        return panel.delete_selection()
 
     def start_plane_pick(self):
         """Modo elegir plano (M13, S3): muestra XY/XZ/YZ y espera un clic en la vista."""

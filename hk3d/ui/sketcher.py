@@ -1993,7 +1993,18 @@ class SketchPanel(QtWidgets.QWidget):
         self._fillet_lines = []
         if primera == segunda:
             return None
-        return self.add_fillet(primera, segunda, radius=float(self.fillet_radius.value()))
+        try:
+            arco_id = self.add_fillet(
+                primera, segunda, radius=float(self.fillet_radius.value())
+            )
+        except Hk3dError as exc:
+            # Un redondeo imposible (radio grande, líneas colineales) avisa en la
+            # barra de estado en vez de escapar al bucle de eventos de Qt.
+            self.status_label.setText("redondeo no aplicado: %s" % exc)
+            return None
+        if arco_id is not None:
+            self.solve()
+        return arco_id
 
     def add_fillet(self, line_a_id, line_b_id, radius=None):
         """Redondeo de la esquina entre dos líneas (M13, S2).

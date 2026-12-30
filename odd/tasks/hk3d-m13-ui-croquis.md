@@ -38,8 +38,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
     `panel.fillet_radius`, 5.0 mm por defecto) crea los puntos de tangencia y el centro,
     agrega la `Arc` (centro → tangentes), recorta los extremos de las dos líneas hasta
     los puntos de tangencia y suma las restricciones `radius` y `tangent` (arco-línea);
-    `solve()` converge. (Las `Arc` todavía no participan de `closed_loops`: un contorno
-    con redondeo no cierra como perfil — follow-up.)
+    `solve()` converge. (S6 agrega las `Arc` a `closed_loops`, así que el contorno
+    redondeado también cierra como perfil.)
   - `TOOLS` incluye `"fillet"`; la herramienta del mouse pide dos clics sobre las dos
     líneas (como `trim`).
   Test: `tests/test_sketch_fillet.py`, `tests/test_ui_sketcher_bar.py`.
@@ -54,7 +54,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   Test: `tests/test_ui_plane_pick.py` (los tres `pick_plane` sobre el centroide de cada
   cuadrante devuelven su nombre; un píxel lejos devuelve `None`).
 
-- **S4 — Cubo de vistas** en el viewport: `view_cube_faces()` → 6 caras
+- **S4 — Cubo de vistas** en el viewport: `view_cube_faces()` → las caras visibles
+  (subconjunto de las 6, sólo las que miran a la cámara)
   (`"superior", "inferior", "frontal", "posterior", "derecha", "izquierda"`) con su
   polígono en píxeles arriba a la derecha; `pick_view_cube(x, y)` → nombre de la cara;
   `set_view(name)` reorienta la cámara ortográfica (p. ej. `"superior"`: la posición

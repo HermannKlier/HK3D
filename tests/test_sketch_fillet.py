@@ -32,6 +32,9 @@ class FilletCornerTest(unittest.TestCase):
         self.assertAlmostEqual(resultado["tangent_b"][1], 5.0, places=9)
         self.assertAlmostEqual(resultado["center"][0], 5.0, places=9)
         self.assertAlmostEqual(resultado["center"][1], 5.0, places=9)
+        # Contrato S2: los extremos recortados son los puntos de tangencia.
+        self.assertEqual(resultado["trimmed_a"], resultado["tangent_a"])
+        self.assertEqual(resultado["trimmed_b"], resultado["tangent_b"])
 
     def test_lineas_con_vertice_compartido_en_otro_orden(self):
         resultado = fillet_corner(self.points, Line("L1", "a", "v"), Line("L2", "b", "v"), 2.0)

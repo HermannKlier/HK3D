@@ -58,8 +58,6 @@ class PlanePickTest(unittest.TestCase):
     def test_sin_marcadores_no_hay_planos(self):
         self.viewport.set_plane_markers(False)
         self.assertEqual(self.viewport.plane_markers(), [])
-        marcador = {"label": (0.0, 0.0)}
-        del marcador
         self.assertIsNone(self.viewport.pick_plane(400.0, 300.0))
 
 

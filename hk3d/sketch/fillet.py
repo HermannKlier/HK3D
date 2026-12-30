@@ -110,6 +110,10 @@ def fillet_corner(points, line_a, line_b, radius):
         "center": centro,
         "tangent_a": tangente_a,
         "tangent_b": tangente_b,
+        # Extremos nuevos de las líneas recortadas (contrato S2): son los
+        # puntos de tangencia.
+        "trimmed_a": tangente_a,
+        "trimmed_b": tangente_b,
         "distance": tangencia,
         "radius": radio,
         "angle_deg": math.degrees(theta),
