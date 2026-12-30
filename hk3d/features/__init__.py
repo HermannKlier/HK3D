@@ -24,6 +24,17 @@ from .mirror import MIRROR_IMPL
 from .pattern import PATTERN_IMPL
 from .revolve import REVOLVE_IMPL
 from .shell import SHELL_IMPL
+from .surfaces import (
+    NURBS_SURFACE_IMPL,
+    SEW_IMPL,
+    SURFACE_BOOLEAN_IMPL,
+    SURFACE_LOFT_IMPL,
+    SURFACE_SWEEP_IMPL,
+    THICKNESS_IMPL,
+    SURFACE_BOOLEAN_IMPL,
+    SEW_IMPL,
+    NURBS_SURFACE_IMPL,
+)
 from .sweep import SWEEP_IMPL
 
 __all__ = [
@@ -34,10 +45,16 @@ __all__ = [
     "HOLE_IMPL",
     "LOFT_IMPL",
     "MIRROR_IMPL",
+    "NURBS_SURFACE_IMPL",
     "PATTERN_IMPL",
     "REVOLVE_IMPL",
+    "SEW_IMPL",
     "SHELL_IMPL",
+    "SURFACE_BOOLEAN_IMPL",
+    "SURFACE_LOFT_IMPL",
+    "SURFACE_SWEEP_IMPL",
     "SWEEP_IMPL",
+    "THICKNESS_IMPL",
     "register_all",
 ]
 
@@ -54,6 +71,12 @@ FEATURE_IMPLS = (
     MIRROR_IMPL,
     LOFT_IMPL,
     SWEEP_IMPL,
+    SURFACE_LOFT_IMPL,
+    SURFACE_SWEEP_IMPL,
+    THICKNESS_IMPL,
+    SURFACE_BOOLEAN_IMPL,
+    SEW_IMPL,
+    NURBS_SURFACE_IMPL,
 )
 
 

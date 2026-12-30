@@ -33,6 +33,7 @@ __all__ = [
     "Line",
     "Point",
     "Sketch",
+    "Nurbs",
     "Spline",
     "default_plane",
     "entity_from_dict",
@@ -258,16 +259,86 @@ class Spline:
         )
 
 
+@dataclass
+class Nurbs:
+    """Curva NURBS por puntos de control (M12, S4).
+
+    `control_points`: ids de puntos del croquis (el polígono de control);
+    `degree`: grado (entero >= 1); `weights`: pesos opcionales (uno por punto);
+    `closed`: si es True la curva cierra volviendo al primer punto de control.
+    """
+
+    id: str
+    control_points: List[str] = field(default_factory=list)
+    degree: int = 3
+    weights: List[float] = field(default_factory=list)
+    closed: bool = False
+
+    def point_ids(self):
+        return list(self.control_points)
+
+    def to_dict(self):
+        datos = {
+            "kind": "nurbs",
+            "id": str(self.id),
+            "control_points": [str(pid) for pid in self.control_points],
+            "degree": int(self.degree),
+            "closed": bool(self.closed),
+        }
+        if self.weights:
+            datos["weights"] = [float(w) for w in self.weights]
+        return datos
+
+    @classmethod
+    def from_dict(cls, data):
+        control = data.get("control_points")
+        if not isinstance(control, (list, tuple)) or not control:
+            raise Hk3dError(
+                "entidad inválida: 'control_points' de nurbs debe ser lista de ids"
+            )
+        degree = data.get("degree", 3)
+        if isinstance(degree, bool) or not isinstance(degree, int) or degree < 1:
+            raise Hk3dError(
+                "entidad inválida: 'degree' de nurbs debe ser entero >= 1 (recibido %r)"
+                % (degree,)
+            )
+        raw_weights = data.get("weights") or []
+        if not isinstance(raw_weights, (list, tuple)):
+            raise Hk3dError("entidad inválida: 'weights' de nurbs debe ser lista de números")
+        weights = []
+        for valor in raw_weights:
+            if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+                raise Hk3dError(
+                    "entidad inválida: peso de nurbs no numérico: %r" % (valor,)
+                )
+            weights.append(float(valor))
+        if weights and len(weights) != len(control):
+            raise Hk3dError(
+                "entidad inválida: nurbs con %d puntos de control y %d pesos"
+                % (len(control), len(weights))
+            )
+        return cls(
+            id=_req_text(data, "id"),
+            control_points=[str(pid) for pid in control],
+            degree=degree,
+            weights=weights,
+            closed=bool(data.get("closed", False)),
+        )
+
+
 _ENTITY_CLASSES = {
     "point": Point,
     "line": Line,
     "circle": Circle,
     "arc": Arc,
     "spline": Spline,
+    "nurbs": Nurbs,
 }
 
 
 def _infer_kind(data):
+    if "control_points" in data:
+        return "nurbs"
     if "p1" in data:
         return "line"
     if "start" in data and "end" in data:

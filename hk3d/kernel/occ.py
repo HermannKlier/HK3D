@@ -24,6 +24,7 @@ from OCP.BRepBuilderAPI import (
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
@@ -32,6 +33,7 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeRevol,
 )
 from OCP.collections import List_TopoDS_Shape
+from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import (
@@ -56,6 +58,7 @@ from .shapes import (
     shape_area,
     shape_bbox,
     shape_center_of_mass,
+    shape_kind,
     shape_volume,
     unique_subshapes,
 )
@@ -285,6 +288,25 @@ class OccBackend(object):
             raise KernelError("sweep", "BRepOffsetAPI_MakePipe no terminó")
         return self._check("sweep", cañeria.Shape())
 
+    def surface_sweep(self, profile, path_points):
+        """Superficie (lámina abierta) que barre un perfil por un camino."""
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipe
+
+        if not path_points or len(path_points) < 2:
+            raise KernelError("surface_sweep", "el camino necesita al menos 2 puntos")
+        perfil = self._alambre_de(profile, "surface_sweep")
+        camino = BRepBuilderAPI_MakePolygon()
+        for punto in path_points:
+            camino.Add(gp_Pnt(float(punto[0]), float(punto[1]), float(punto[2])))
+        try:
+            barrido = BRepOffsetAPI_MakePipe(camino.Wire(), perfil)
+            barrido.Build()
+        except Exception as exc:
+            raise KernelError("surface_sweep", "OCCT falló: %s" % (exc,))
+        if not barrido.IsDone():
+            raise KernelError("surface_sweep", "BRepOffsetAPI_MakePipe no terminó")
+        return self._check("surface_sweep", barrido.Shape())
+
     def extrude_profile(self, profile, depth, direction=None):
         """Extruye un perfil (shape o lista de puntos (x, y)) una distancia `depth`."""
         self._require_positive("extrude_profile", depth=depth)
@@ -405,6 +427,177 @@ class OccBackend(object):
         if not maker.IsDone():
             raise KernelError("shell", "BRepOffsetAPI_MakeThickSolid no terminó")
         return self._check("shell", maker.Shape())
+
+    def nurbs_surface(self, control_grid, degree_u, degree_v, weights=None):
+        """Cara NURBS desde una grilla de puntos de control (M12, S5).
+
+        `control_grid[i][j]` es el punto (x, y, z) del polo i-ésimo en u y
+        j-ésimo en v; nudos clamped uniformes (`hk3d/nurbs.py::nurbs_knots`),
+        así que la superficie pasa por las cuatro esquinas de la grilla.
+        """
+        from OCP.Geom import Geom_BSplineSurface
+        from OCP.collections import Array1_double, Array1_int, Array2_double, Array2_gp_Pnt
+        from ..nurbs import nurbs_knots
+
+        grilla = [list(fila) for fila in control_grid]
+        if not grilla or any(len(fila) != len(grilla[0]) for fila in grilla):
+            raise KernelError("nurbs_surface", "la grilla de control debe ser rectangular")
+        filas, columnas = len(grilla), len(grilla[0])
+        polos = Array2_gp_Pnt(1, filas, 1, columnas)
+        pesos = Array2_double(1, filas, 1, columnas)
+        for i in range(filas):
+            for j in range(columnas):
+                punto = grilla[i][j]
+                if len(punto) != 3:
+                    raise KernelError(
+                        "nurbs_surface", "cada punto de control debe ser [x, y, z]"
+                    )
+                polos.SetValue(
+                    i + 1, j + 1, gp_Pnt(float(punto[0]), float(punto[1]), float(punto[2]))
+                )
+                if weights is None:
+                    peso = 1.0
+                else:
+                    peso = float(weights[i][j])
+                pesos.SetValue(i + 1, j + 1, peso)
+
+        def _nudos(cantidad, grado):
+            try:
+                vector = nurbs_knots(cantidad, grado)
+            except Exception as exc:
+                raise KernelError("nurbs_surface", str(exc))
+            unicos, multiplicidades = [], []
+            for valor in vector:
+                if unicos and abs(valor - unicos[-1]) < 1.0e-12:
+                    multiplicidades[-1] += 1
+                else:
+                    unicos.append(valor)
+                    multiplicidades.append(1)
+            nudos = Array1_double(1, len(unicos))
+            mults = Array1_int(1, len(unicos))
+            for indice, (valor, mult) in enumerate(zip(unicos, multiplicidades), start=1):
+                nudos.SetValue(indice, valor)
+                mults.SetValue(indice, mult)
+            return nudos, mults
+
+        nudos_u, mults_u = _nudos(filas, int(degree_u))
+        nudos_v, mults_v = _nudos(columnas, int(degree_v))
+        try:
+            superficie = Geom_BSplineSurface(
+                polos,
+                pesos,
+                nudos_u,
+                nudos_v,
+                mults_u,
+                mults_v,
+                int(degree_u),
+                int(degree_v),
+                False,
+                False,
+            )
+            maker = BRepBuilderAPI_MakeFace(superficie, _TOL)
+        except KernelError:
+            raise
+        except Exception as exc:
+            raise KernelError("nurbs_surface", "OCCT falló: %s" % (exc,))
+        if not maker.IsDone():
+            raise KernelError("nurbs_surface", "BRepBuilderAPI_MakeFace no terminó")
+        return self._check("nurbs_surface", maker.Face())
+
+    def sew(self, shapes, tolerance=1.0e-3):
+        """Cose caras o láminas; si el cosido cierra, devuelve un sólido."""
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+
+        lista = list(shapes or [])
+        if not lista:
+            raise KernelError("sew", "no hay formas para coser")
+        cosido = BRepBuilderAPI_Sewing(float(tolerance))
+        for forma in lista:
+            cosido.Add(forma)
+        try:
+            cosido.Perform()
+            resultado = cosido.SewedShape()
+        except Exception as exc:
+            raise KernelError("sew", "OCCT falló: %s" % (exc,))
+        if resultado is None:
+            raise KernelError("sew", "la costura no produjo forma")
+        from OCP.BRep import BRep_Builder
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+        from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Iterator
+
+        def _a_solido(capa):
+            """Sólido si la lámina cerrada cierra; None si no."""
+            if not capa.Closed():
+                return None
+            try:
+                maker = BRepBuilderAPI_MakeSolid(capa)
+            except Exception:
+                return None
+            return maker.Solid() if maker.IsDone() else None
+
+        tipo = shape_kind(resultado)
+        if tipo == "shell":
+            solido = _a_solido(TopoDS.Shell(resultado))
+            if solido is not None:
+                resultado = solido
+        elif tipo == "compound":
+            # Preserva TODOS los componentes: convierte cada lámina cerrada en
+            # sólido y conserva caras y láminas abiertas (hallazgo R3-001).
+            iterador = TopoDS_Iterator(resultado, False, False)
+            piezas = []
+            cambio = False
+            while iterador.More():
+                hijo = iterador.Value()
+                if shape_kind(hijo) == "shell":
+                    solido = _a_solido(TopoDS.Shell(hijo))
+                    if solido is not None:
+                        piezas.append(solido)
+                        cambio = True
+                        iterador.Next()
+                        continue
+                piezas.append(hijo)
+                iterador.Next()
+            if cambio:
+                compuesto = TopoDS_Compound()
+                constructor = BRep_Builder()
+                constructor.MakeCompound(compuesto)
+                for pieza in piezas:
+                    constructor.Add(compuesto, pieza)
+                resultado = compuesto
+        return self._check("sew", resultado)
+
+    def thicken(self, surface, thickness, direction="out"):
+        """Espesor de una lámina (cara o shell) → sólido.
+
+        `direction`: `"out"` (por defecto) o `"in"`, relativo a la normal de la
+        lámina. Usa `BRepOffset_MakeOffset` con `MakeThickSolid` y unión por
+        intersección: da volúmenes exactos (una cara 20x20 con 2 mm → 800 mm³;
+        un manto de prisma 20x20x20 con 1 mm → 1520 hacia dentro, 1680 hacia
+        fuera), a diferencia del join por arco que redondea las esquinas.
+        """
+        self._require_positive("thicken", thickness=thickness)
+        if direction not in ("out", "in"):
+            raise KernelError("thicken", "dirección inválida %r (use 'out' o 'in')" % (direction,))
+        signo = 1.0 if direction == "out" else -1.0
+        try:
+            maker = BRepOffset_MakeOffset()
+            maker.Initialize(
+                surface,
+                signo * abs(float(thickness)),
+                _TOL,
+                BRepOffset_Skin,
+                False,
+                False,
+                GeomAbs_Intersection,
+                True,
+                False,
+            )
+            maker.MakeThickSolid()
+        except Exception as exc:
+            raise KernelError("thicken", "OCCT falló: %s" % (exc,))
+        if not maker.IsDone():
+            raise KernelError("thicken", "BRepOffset_MakeOffset no terminó")
+        return self._check("thicken", maker.Shape())
 
     def boolean(self, kind, a, b):
         """Operación booleana: `kind` en {"fuse", "cut", "common"}."""

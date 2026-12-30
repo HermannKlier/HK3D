@@ -2,7 +2,8 @@
 """Protocolo del backend de kernel (docs/EJECUCION.md, «Interfaces clave»).
 
 Toda implementación concreta (hoy `hk3d/kernel/occ.py` sobre OCP) expone estas
-18 operaciones. El núcleo (`hk3d/core/`) consume el kernel por duck typing;
+18 operaciones más las de superficie de M12 (`surface_sweep`, `thicken`, `sew`,
+`nurbs_surface`). El núcleo (`hk3d/core/`) consume el kernel por duck typing;
 este `Protocol` documenta y verifica el contrato.
 
 Convenciones:
@@ -118,6 +119,28 @@ class KernelBackend(Protocol):
         ...
 
     # ------------------------------------------------------------ consultas -
+
+    # ---------------------------------------------------- superficies (M12) --
+
+    def surface_sweep(self, profile: Any, path_points: Any) -> Any:
+        """Lámina abierta que barre un perfil 2D por un camino de puntos 3D."""
+
+    def thicken(self, surface: Any, thickness: float, direction: str = "out") -> Any:
+        """Espesor de una lámina o cara → sólido (`direction` en {"out", "in"})."""
+
+    def sew(self, shapes: Any, tolerance: float = 1.0e-3) -> Any:
+        """Cose caras o láminas; si el cosido cierra, devuelve un sólido."""
+
+    def nurbs_surface(
+        self,
+        control_grid: Any,
+        degree_u: int,
+        degree_v: int,
+        weights: Optional[Any] = None,
+    ) -> Any:
+        """Cara NURBS desde una grilla de puntos de control m×n."""
+
+    # ------------------------------------------------------------ consultas --
 
     def validate(self, shape: Any) -> bool:
         """True si OCCT considera válida la geometría (nunca lanza)."""
