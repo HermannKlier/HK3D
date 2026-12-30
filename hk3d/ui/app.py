@@ -1058,11 +1058,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.Slot(str)
     def _on_plane_picked(self, name):
-        """Clic en un cuadrante: crea el croquis en ese plano y sale del modo."""
+        """Clic en un cuadrante: crea el croquis y alinea la cámara con animación."""
         if not self.plane_pick_mode:
             return None
         self.cancel_plane_pick()
-        return self.new_sketch(name)
+        origen = self.viewport.camera_state()
+        feature_id = self.new_sketch(name)
+        plano = PLANOS.get(str(name).upper(), PLANOS["XY"])
+        self.viewport_widget.animate_from(
+            origen, self.viewport.camera_target_plane(plano)
+        )
+        return feature_id
 
     @QtCore.Slot(str)
     def _on_view_changed(self, name):

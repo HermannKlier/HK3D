@@ -112,6 +112,30 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   Test: `tests/test_ui_sketch_3d_view.py` (8) y contrato actualizado en
   `tests/test_ui_start_planes.py`.
 
+- **S9 — Cubo de vistas rotulado con tríada de ejes (M14)**: `Viewport.CUBE_LABELS`
+  (SUPERIOR / INFERIOR / FRONTAL / POSTERIOR / DERECHA / IZQUIERDA) y
+  `CUBE_SHORT_LABELS` (SUP / INF / FRONT / POST / DER / IZQ) por si el nombre no entra en
+  la cara; `view_cube_faces()` devuelve `label` y `short`; `axis_triad()` da los ejes X
+  (rojo `#d64545`), Y (verde `#2f9e44`) y Z (azul `#1c7ed6`) proyectados según la cámara,
+  dibujados fuera del cubo (abajo a la izquierda). El cubo mide 92 px; el pintor usa el
+  rótulo corto cuando el largo excede el 82 % del ancho de la cara.
+  Test: `tests/test_ui_view_cube_alignment.py`.
+
+- **S10 — Alineación animada al elegir vista o plano (M14)**: `Viewport.camera_state()`,
+  `apply_camera()`, `camera_target_view(name)`, `camera_target_plane(plane)` y
+  `blend_camera(a, b, t)` (foco lineal, dirección normalizada sobre la esfera, distancia
+  y escala geométricas, `up` ortogonalizado). El widget expone `animate_to`,
+  `animate_from`, `animate_to_view`, `animate_to_plane`, `is_animating()`,
+  `finish_animation()` (QTimer 16 ms, smoothstep, 220 ms por defecto) y `click_at(x, y)`
+  que resuelve cubo → plano → geometría devolviendo `"vista:<n>"`, `"plano:<n>"` o la Ref.
+  Un clic en una cara del cubo anima hasta esa vista; un clic en un cuadrante de plano
+  crea el croquis y **anima** la cámara desde la vista actual hasta quedar normal a la
+  cara de trabajo (`MainWindow._on_plane_picked`). Criterios: `blend_camera` en t=0 y t=1
+  reproduce los extremos y en t=0.5 la dirección y el `up` unitario quedan a medio
+  camino; tras `finish_animation()` la dirección cámara→foco es la normal del plano
+  (±1e-6).
+  Test: `tests/test_ui_view_cube_alignment.py` (10).
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -122,6 +146,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T8 (S9-S10) cubo rotulado + tríada de ejes + alineación animada al clic en vista o
+  plano — hecho (10 tests). Suite: 583 tests OK.
 - T7 (S8) cámara sana en documento vacío, vista 3D visible y orientada al plano, barra
   compacta y cuadrantes de 50 mm — hecho (8 tests). Suite: 573 tests OK.
 - T6 (S7) botón Borrar + teclas Supr/Backspace + atajo en el menú — hecho (6 tests en
