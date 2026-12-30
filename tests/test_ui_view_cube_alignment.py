@@ -113,6 +113,60 @@ class AlineacionCamaraTest(unittest.TestCase):
         self.assertAlmostEqual(math.sqrt(sum(c * c for c in medio["up"])), 1.0, places=6)
 
 
+class EsquinasDelCuboTest(unittest.TestCase):
+    """S11: clic en una esquina del cubo → vista isométrica; botón casa."""
+
+    def _vp(self):
+        return _viewport()
+
+    def test_esquinas_visibles_con_direccion_unitaria(self):
+        esquinas = self._vp().view_cube_corners()
+        self.assertTrue(esquinas)
+        for esquina in esquinas:
+            self.assertEqual(len(esquina["polygon"]), 4)
+            self.assertEqual(len(esquina["center"]), 2)
+            self.assertEqual(len(esquina["view"]), 3)
+            largo = sum(c * c for c in esquina["view"]) ** 0.5
+            self.assertAlmostEqual(largo, 1.0, places=6)
+
+    def test_esquina_isometrica_se_pickea(self):
+        vp = self._vp()
+        esquina = [
+            e for e in vp.view_cube_corners() if tuple(e["view"]) == (0.5773502691896258,) * 3
+        ][0]
+        objetivo = vp.pick_view_cube_target(esquina["center"][0], esquina["center"][1])
+        self.assertEqual(objetivo["kind"], "corner")
+        self.assertEqual(objetivo["name"], "isometrica")
+
+    def test_click_en_esquina_deja_la_camara_en_isometrica(self):
+        from PySide6 import QtWidgets
+
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        widget = ViewportWidget(Document(name="iso"), OccBackend(), width=800, height=600)
+        widget.viewport.set_camera(
+            position=(0.0, -300.0, 0.0),
+            focal_point=(0.0, 0.0, 0.0),
+            up=(0.0, 0.0, 1.0),
+            parallel_scale=120.0,
+        )
+        esquina = [e for e in widget.viewport.view_cube_corners() if e["name"] == "isometrica"][0]
+        resultado = widget.click_at(esquina["center"][0], esquina["center"][1])
+        self.assertEqual(resultado, "vista:isometrica")
+        widget.finish_animation()
+        direccion = _direccion(widget.viewport)
+        for eje in range(3):
+            self.assertAlmostEqual(abs(direccion[eje]), 0.5773502691896258, places=6)
+
+    def test_boton_casa_vuelve_a_la_isometrica(self):
+        vp = self._vp()
+        rect = vp.home_rect()
+        centro = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+        objetivo = vp.pick_view_cube_target(centro[0], centro[1])
+        self.assertEqual(objetivo["kind"], "home")
+        self.assertEqual(objetivo["name"], "inicio")
+        self.assertAlmostEqual(abs(objetivo["view"][2]), 0.5773502691896258, places=6)
+
+
 class AnimacionWidgetTest(unittest.TestCase):
     """S3: el widget anima la transición y termina en el blanco."""
 

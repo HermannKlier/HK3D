@@ -136,6 +136,21 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   (±1e-6).
   Test: `tests/test_ui_view_cube_alignment.py` (10).
 
+- **S11 — Esquinas del cubo → vista isométrica, botón casa y presentación (M15)**:
+  `Viewport.view_cube_corners()` devuelve las esquinas del cubo sobre caras visibles
+  (7 en isométrica) con hotspot cuadrado de 11 px, `center` y `view` = dirección unitaria
+  de la esquina; `home_rect()` da el botón «casa» fuera del cubo; `pick_view_cube_target(x,
+  y)` resuelve **casa → esquina → cara** y devuelve `{"kind", "name", "view"}`;
+  `set_view_direction(direction)` / `camera_target_direction(direction)` orientan la cámara
+  a lo largo de una dirección (isométrica desde una esquina, `up` = +Z salvo dirección casi
+  vertical) y `set_view("isometrica")` equivale a (1, 1, 1). Un clic en una esquina del
+  cubo lleva la cámara a la vista isométrica desde esa esquina (con `up` +Z, los tres ejes
+  a la vista) y anima la transición; el botón «casa» vuelve a la isométrica (1, 1, 1).
+  Presentación: cubo de 104 px, sombreado distinto por orientación de cara
+  (superior/frontal/derecha más claras/oscuras), hotspots de esquina azules con resaltado
+  al pasar el mouse (`hover_at`, `mouseMoveEvent`) y botón «casa» con glifo de techo.
+  Tests: `tests/test_ui_view_cube_alignment.py` (14).
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -146,6 +161,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T9 (S11) esquinas del cubo → isométrica, botón casa, sombreado y hotspots — hecho
+  (4 tests nuevos). Suite: 587 tests OK.
 - T8 (S9-S10) cubo rotulado + tríada de ejes + alineación animada al clic en vista o
   plano — hecho (10 tests). Suite: 583 tests OK.
 - T7 (S8) cámara sana en documento vacío, vista 3D visible y orientada al plano, barra
