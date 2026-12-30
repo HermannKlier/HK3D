@@ -718,8 +718,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "Seleccionar", lambda: self._pick_tool("select")
         )
         self.action_delete_selected = self._make_action(
-            "Borrar seleccionado", lambda: (self.sketch_panel.delete_selected(), self.solve_sketch())
+            "Borrar seleccionado", self._delete_selected_in_sketch
         )
+        self.action_delete_selected.setShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Delete))
         self.action_add_extrude = self._make_action(
             "Agregar extrusión", self.add_extrude
         )
@@ -1029,6 +1030,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_sketch_focus(True)
         self.statusBar().showMessage("croquis en la cara: %s" % feature.id)
         return feature.id
+
+    def _delete_selected_in_sketch(self):
+        """Borra lo seleccionado en el croquis activo y resuelve (menú / Supr)."""
+        panel = self.sketch_panel
+        if panel.sketch is None:
+            return None
+        ident = panel.delete_selection()
+        if ident is None:
+            return None
+        self.solve_sketch()
+        return ident
 
     def start_plane_pick(self):
         """Modo elegir plano (M13, S3): muestra XY/XZ/YZ y espera un clic en la vista."""

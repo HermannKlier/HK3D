@@ -88,6 +88,16 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
     dos rectas inicio→centro→fin).
   Test: `tests/test_sketch_arcs_profile.py`.
 
+- **S7 — Borrar entidades del croquis, visible**: `SketchPanel.delete_button` (botón con
+  icono de papelera en el grupo Modificar, tooltip «Borrar seleccionado») llama a
+  `delete_selection()`; el lienzo tiene `setFocusPolicy(StrongFocus)` y su
+  `keyPressEvent` borra con `Supr` o `Backspace`; `MainWindow.action_delete_selected`
+  lleva el atajo `Supr` y usa `_delete_selected_in_sketch()`. Borrar sin selección no
+  falla (devuelve None) y otra tecla no borra nada. `tool_groups["modificar"]` sigue
+  siendo la partición exacta de `TOOLS` (el botón Borrar es una acción, no una
+  herramienta).
+  Test: `tests/test_ui_sketcher_delete.py` (6).
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -98,6 +108,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T6 (S7) botón Borrar + teclas Supr/Backspace + atajo en el menú — hecho (6 tests en
+  `test_ui_sketcher_delete.py`). Suite: 565 tests OK.
 - T5 (S6) `arc_points`, `Arc` en `closed_loops`, orientación CCW del redondeo, pintado
   curvo del arco — hecho (5 tests en `test_sketch_arcs_profile.py`; diferencial de
   `closed_loops` con polígono/círculo/spline cerrada sin cambios).

@@ -337,6 +337,19 @@ def _iconos_croquis():
         painter.drawLine(17, 12, 14, 9)
         painter.drawLine(17, 12, 14, 15)
 
+    def delete(painter):
+        painter.drawLine(5, 7, 19, 7)
+        painter.drawLine(9, 7, 10, 4)
+        painter.drawLine(15, 7, 14, 4)
+        camino = trazo()
+        camino.moveTo(7, 7)
+        camino.lineTo(8, 20)
+        camino.lineTo(16, 20)
+        camino.lineTo(17, 7)
+        painter.drawPath(camino)
+        painter.drawLine(10, 10, 10, 17)
+        painter.drawLine(14, 10, 14, 17)
+
     def dimension(painter):
         painter.drawLine(5, 19, 19, 5)
         painter.drawLine(5, 19, 5, 13)
@@ -366,6 +379,7 @@ def _iconos_croquis():
         "vertical": vertical,
         "distance": distance,
         "dimension": dimension,
+        "delete": delete,
     }
 
 
@@ -483,6 +497,7 @@ class _SketchCanvas(QtWidgets.QWidget):
         self.setMinimumSize(160, 120)
         self.setAutoFillBackground(True)
         self.setMouseTracking(True)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.resize(320, 240)
 
     # ---------------------------------------------------------- vista ----
@@ -737,6 +752,14 @@ class _SketchCanvas(QtWidgets.QWidget):
             self._panel.end_drag()
         super().mouseReleaseEvent(event)
 
+    def keyPressEvent(self, event):
+        """Supr / Backspace borran la entidad o el punto seleccionado."""
+        if event.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace):
+            self._panel.delete_selection()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def mouseDoubleClickEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
             self.doubleClicked.emit()
@@ -827,6 +850,17 @@ class SketchPanel(QtWidgets.QWidget):
                 self.tool_buttons[nombre] = boton
                 claves.append(nombre)
                 grupo_layout.addWidget(boton)
+            if grupo == "modificar":
+                self.delete_button = QtWidgets.QToolButton(grupo_widget)
+                self.delete_button.setIcon(tool_icon("delete"))
+                self.delete_button.setIconSize(QtCore.QSize(24, 24))
+                self.delete_button.setToolTip("Borrar seleccionado")
+                self.delete_button.setAccessibleName("Borrar seleccionado")
+                self.delete_button.setAutoRaise(True)
+                self.delete_button.clicked.connect(
+                    lambda _checked=False: self.delete_selection()
+                )
+                grupo_layout.addWidget(self.delete_button)
             self.tool_groups[grupo] = claves
             barra.addWidget(grupo_widget)
         barra.addStretch(1)
@@ -1704,6 +1738,17 @@ class SketchPanel(QtWidgets.QWidget):
             espec for espec in self.sketch.constraints
             if all(str(r) in usados for r in _point_refs(espec))
         ]
+
+    @QtCore.Slot()
+    def delete_selection(self):
+        """Borra la entidad o el punto seleccionado y vuelve a resolver (botón/Supr)."""
+        if self.sketch is None:
+            return None
+        ident = self.delete_selected()
+        if ident is None:
+            return None
+        self.solve()
+        return ident
 
     def delete_selected(self):
         """Borra la entidad o el punto seleccionado (y lo que dependa de él)."""
