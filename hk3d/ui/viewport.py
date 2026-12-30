@@ -72,6 +72,13 @@ from ..kernel.shapes import (
     vertex_point,
 )
 
+#: Planos de origen para alinear la vista desde el widget (mismos datos que app.PLANOS).
+PLANOS_DEFAULT = {
+    "XY": {"name": "XY", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0]},
+    "XZ": {"name": "XZ", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0], "x_axis": [1.0, 0.0, 0.0]},
+    "YZ": {"name": "YZ", "origin": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "x_axis": [0.0, 1.0, 0.0]},
+}
+
 __all__ = [
     "DEFAULT_HEIGHT",
     "DEFAULT_WIDTH",
@@ -145,6 +152,18 @@ def _add(a, b):
 
 def _scale(a, factor):
     return (float(a[0]) * factor, float(a[1]) * factor, float(a[2]) * factor)
+
+
+def _rotate_about(vec, axis, angle):
+    """Rota `vec` alrededor de `axis` (unitario) un `angle` en radianes (Rodrigues)."""
+    coseno = math.cos(angle)
+    seno = math.sin(angle)
+    proyeccion = _dot(axis, vec)
+    cruz = _cross(axis, vec)
+    return tuple(
+        float(vec[i]) * coseno + cruz[i] * seno + axis[i] * proyeccion * (1.0 - coseno)
+        for i in range(3)
+    )
 
 
 def _point_plane_basis(normal):
@@ -1031,6 +1050,84 @@ class Viewport(object):
         self._fit_parallel_scale()
         return nombre
 
+    #: Sensibilidad de órbita (radianes por píxel) y límites de cámara.
+    ORBIT_SENSITIVITY = 0.006
+    ORBIT_MIN_PITCH_DEG = 2.0
+    ZOOM_MIN = 1.0e-3
+    ZOOM_MAX = 1.0e6
+
+    def orbit_by(self, dx_pixels, dy_pixels, sensitivity=None):
+        """Orbita la cámara alrededor del foco (M16).
+
+        `dx_pixels` gira alrededor del eje vertical del mundo (yaw) y `dy_pixels`
+        alrededor del eje derecho de la cámara (pitch). La distancia al foco se
+        conserva y el pitch se limita a ±(90° − `ORBIT_MIN_PITCH_DEG`) para no
+        invertir la vista.
+        """
+        k = float(self.ORBIT_SENSITIVITY if sensitivity is None else sensitivity)
+        vector = _sub(self._position, self._focal_point)
+        distancia = _dot(vector, vector) ** 0.5
+        if distancia <= 0.0:
+            return self.camera_state()
+        direccion = normalize(vector)
+        arriba = tuple(float(c) for c in self._up)
+        if sum(c * c for c in arriba) < 1.0e-12:
+            arriba = (0.0, 0.0, 1.0)
+        arriba = normalize(arriba)
+        eje_vertical = (0.0, 0.0, 1.0)
+        if abs(_dot(direccion, eje_vertical)) > 0.999:
+            eje_vertical = arriba
+        giro = -float(dx_pixels) * k
+        direccion = _rotate_about(direccion, eje_vertical, giro)
+        arriba = _rotate_about(arriba, eje_vertical, giro)
+        eje_derecho = _cross(direccion, eje_vertical)
+        if sum(c * c for c in eje_derecho) > 1.0e-12:
+            eje_derecho = normalize(eje_derecho)
+            inclinacion = -float(dy_pixels) * k
+            direccion = _rotate_about(direccion, eje_derecho, inclinacion)
+            arriba = _rotate_about(arriba, eje_derecho, inclinacion)
+        limite = math.cos(math.radians(self.ORBIT_MIN_PITCH_DEG))
+        if abs(direccion[2]) > limite:
+            signo = 1.0 if direccion[2] > 0.0 else -1.0
+            resto = max(0.0, 1.0 - limite * limite) ** 0.5
+            horizontal = (direccion[0], direccion[1])
+            largo_h = sum(c * c for c in horizontal) ** 0.5
+            if largo_h < 1.0e-12:
+                horizontal, largo_h = (1.0, 0.0), 1.0
+            direccion = (
+                horizontal[0] / largo_h * resto,
+                horizontal[1] / largo_h * resto,
+                signo * limite,
+            )
+        direccion = normalize(direccion)
+        proyeccion = _dot(arriba, direccion)
+        arriba = normalize(
+            tuple(arriba[i] - proyeccion * direccion[i] for i in range(3))
+        ) if sum(
+            (arriba[i] - proyeccion * direccion[i]) ** 2 for i in range(3)
+        ) > 1.0e-12 else ((0.0, 1.0, 0.0) if abs(direccion[2]) > 0.9 else (0.0, 0.0, 1.0))
+        self._up = arriba
+        self._position = _add(self._focal_point, _scale(direccion, distancia))
+        return self.camera_state()
+
+    def zoom_by(self, factor):
+        """Escala la vista ortográfica (`factor` < 1 acerca, > 1 aleja)."""
+        escala = float(self._parallel_scale) * float(factor)
+        self._parallel_scale = max(self.ZOOM_MIN, min(self.ZOOM_MAX, escala))
+        return self._parallel_scale
+
+    def pan_by(self, dx_pixels, dy_pixels):
+        """Desplaza foco y cámara en el plano de la pantalla (arrastre)."""
+        right, up, _forward = self._basis()
+        por_pixel = 2.0 * float(self._parallel_scale) / max(1.0, float(self.height))
+        delta = tuple(
+            right[i] * (-float(dx_pixels)) * por_pixel + up[i] * float(dy_pixels) * por_pixel
+            for i in range(3)
+        )
+        self._focal_point = _add(self._focal_point, delta)
+        self._position = _add(self._position, delta)
+        return self.camera_state()
+
     def set_plane_view(self, plane):
         """Orienta la cámara normal al plano de croquis `plane` (M13c).
 
@@ -1548,6 +1645,8 @@ def _build_widget_class():
         planePicked = QtCore.Signal(str)
         #: Emitida con la vista elegida en el cubo de vistas (M13, S4).
         viewChanged = QtCore.Signal(str)
+        #: Emitida al hacer doble clic en un plano: solo alinea la vista (M16).
+        planeAligned = QtCore.Signal(str)
 
         def __init__(
             self,
@@ -1571,6 +1670,11 @@ def _build_widget_class():
             self._animation = None
             self._timer = None
             self._hover_target = None
+            self._drag = None
+            self._drag_threshold_px = 3.0
+            self.plane_click_delay_ms = 260
+            self._pending_plane = None
+            self._plane_timer = None
             self.setMinimumSize(160, 120)
             self.resize(int(width), int(height))
 
@@ -1667,6 +1771,82 @@ def _build_widget_class():
                 self._invalidate()
             return None
 
+        # -------------------------------------- mouse: órbita/zoom (M16) --
+
+        def drag_start(self, x, y, pan=False):
+            """Empieza un arrastre: órbita, o paneo si `pan` (Shift)."""
+            self._drag = {
+                "x": float(x),
+                "y": float(y),
+                "x0": float(x),
+                "y0": float(y),
+                "pan": bool(pan),
+                "activo": False,
+            }
+            return self._drag
+
+        def drag_move(self, x, y):
+            """Mueve el arrastre: orbita (o panea) si pasó el umbral."""
+            arrastre = self._drag
+            if arrastre is None:
+                return None
+            dx = float(x) - arrastre["x"]
+            dy = float(y) - arrastre["y"]
+            if not arrastre["activo"]:
+                if math.hypot(float(x) - arrastre["x0"], float(y) - arrastre["y0"]) < self._drag_threshold_px:
+                    return None
+                arrastre["activo"] = True
+            arrastre["x"] = float(x)
+            arrastre["y"] = float(y)
+            if arrastre["pan"]:
+                self.viewport.pan_by(dx, dy)
+            else:
+                self.viewport.orbit_by(dx, dy)
+            self._invalidate()
+            return arrastre
+
+        def drag_end(self):
+            """Termina el arrastre; devuelve True si hubo órbita/paneo real."""
+            arrastre = self._drag
+            self._drag = None
+            return bool(arrastre and arrastre["activo"])
+
+        def wheel_at(self, x, y, delta):
+            """Rueda del mouse: acerca (`delta` > 0) o aleja la vista."""
+            factor = 1.12 ** (-float(delta) / 120.0)
+            escala = self.viewport.zoom_by(factor)
+            self._invalidate()
+            return escala
+
+        def has_pending_plane_click(self):
+            """True si hay un clic en plano esperando confirmación (ver doble clic)."""
+            return self._pending_plane is not None
+
+        def flush_plane_click(self):
+            """Confirma el clic pendiente en un plano (emite `planePicked`)."""
+            pendiente = self._pending_plane
+            self._pending_plane = None
+            if self._plane_timer is not None:
+                self._plane_timer.stop()
+            if pendiente is None:
+                return None
+            self.planePicked.emit(pendiente)
+            return pendiente
+
+        def double_click_at(self, x, y):
+            """Doble clic: si cae en un plano, alinea la vista y NO crea croquis."""
+            if not self.viewport.plane_markers_visible():
+                return None
+            plano = self.viewport.pick_plane(float(x), float(y))
+            if plano is None:
+                return None
+            self._pending_plane = None
+            if self._plane_timer is not None:
+                self._plane_timer.stop()
+            self.animate_to_plane(PLANOS_DEFAULT.get(plano, {}))
+            self.planeAligned.emit(plano)
+            return "alinear:%s" % plano
+
         def click_at(self, x, y):
             """Resuelve un clic: cubo de vistas → plano de croquis → geometría.
 
@@ -1682,6 +1862,14 @@ def _build_widget_class():
             if self.viewport.plane_markers_visible():
                 plano = self.viewport.pick_plane(x, y)
                 if plano is not None:
+                    if int(self.plane_click_delay_ms) > 0:
+                        self._pending_plane = plano
+                        if self._plane_timer is None:
+                            self._plane_timer = QtCore.QTimer(self)
+                            self._plane_timer.setSingleShot(True)
+                            self._plane_timer.timeout.connect(self.flush_plane_click)
+                        self._plane_timer.start(int(self.plane_click_delay_ms))
+                        return "plano:%s" % plano
                     self.planePicked.emit(plano)
                     return "plano:%s" % plano
             return self.pick_at(x, y)
@@ -1822,16 +2010,44 @@ def _build_widget_class():
             return clave
 
         def mouseMoveEvent(self, event):
-            if self._animation is None:
-                position = event.position() if hasattr(event, "position") else event.pos()
+            position = event.position() if hasattr(event, "position") else event.pos()
+            if self._drag is not None:
+                self.drag_move(float(position.x()), float(position.y()))
+            elif self._animation is None:
                 self.hover_at(float(position.x()), float(position.y()))
             super().mouseMoveEvent(event)
 
         def mousePressEvent(self, event):
             if event.button() == QtCore.Qt.LeftButton:
                 position = event.position() if hasattr(event, "position") else event.pos()
-                self.click_at(float(position.x()), float(position.y()))
+                modificadores = event.modifiers() if hasattr(event, "modifiers") else QtCore.Qt.NoModifier
+                self.drag_start(
+                    float(position.x()),
+                    float(position.y()),
+                    pan=bool(modificadores & QtCore.Qt.ShiftModifier),
+                )
             super().mousePressEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton and self._drag is not None:
+                arrastre = self._drag
+                if not self.drag_end():
+                    self.click_at(arrastre["x0"], arrastre["y0"])
+            super().mouseReleaseEvent(event)
+
+        def mouseDoubleClickEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton:
+                position = event.position() if hasattr(event, "position") else event.pos()
+                resultado = self.double_click_at(float(position.x()), float(position.y()))
+                if resultado is not None:
+                    return
+            super().mouseDoubleClickEvent(event)
+
+        def wheelEvent(self, event):
+            position = event.position() if hasattr(event, "position") else event.pos()
+            delta = event.angleDelta().y() if hasattr(event, "angleDelta") else 0
+            self.wheel_at(float(position.x()), float(position.y()), delta)
+            event.accept()
 
     ViewportWidget.__qualname__ = "ViewportWidget"
     return ViewportWidget

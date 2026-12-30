@@ -792,6 +792,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.viewport_widget.refPicked.connect(self._on_ref_picked)
         self.viewport_widget.planePicked.connect(self._on_plane_picked)
         self.viewport_widget.viewChanged.connect(self._on_view_changed)
+        self.viewport_widget.planeAligned.connect(self._on_plane_aligned)
 
     def _bind_document(self):
         self._reset_sketch_cursors()
@@ -1069,6 +1070,14 @@ class MainWindow(QtWidgets.QMainWindow):
             origen, self.viewport.camera_target_plane(plano)
         )
         return feature_id
+
+    @QtCore.Slot(str)
+    def _on_plane_aligned(self, name):
+        """Doble clic en un plano: alinea la vista sin crear croquis (M16)."""
+        self.statusBar().showMessage(
+            "vista alineada al plano %s — clic para crear el croquis" % name
+        )
+        return name
 
     @QtCore.Slot(str)
     def _on_view_changed(self, name):

@@ -151,6 +151,23 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   al pasar el mouse (`hover_at`, `mouseMoveEvent`) y botón «casa» con glifo de techo.
   Tests: `tests/test_ui_view_cube_alignment.py` (14).
 
+- **S12 — Órbita, paneo y zoom con el mouse; doble clic en plano alinea sin croquizar
+  (M16)**: en `Viewport`, `orbit_by(dx_px, dy_px)` (yaw alrededor de Z del mundo, pitch
+  alrededor del eje derecho, distancia al foco constante, pitch limitado a
+  ±(90° − 2°) para no invertir), `zoom_by(factor)` (escala acotada a [1e-3, 1e6]) y
+  `pan_by(dx_px, dy_px)` (mueve foco y cámara juntos). En el widget:
+  `drag_start/drag_move/drag_end` (umbral 3 px; con Shift panea, sin Shift orbita),
+  `wheel_at(x, y, delta)` = `1.12 ** (-delta/120)`, y el clic se dispara **al soltar**
+  si no hubo arrastre. Doble clic en un cuadrante → `double_click_at` alinea la vista a
+  ese plano (animado) y emite `planeAligned` **sin crear croquis**; para no disparar la
+  creación con el primer clic, el clic en plano se difiere `plane_click_delay_ms` (260 ms)
+  y se confirma con `flush_plane_click()` (o se cancela con el doble clic).
+  Criterios: orbitar cambia la dirección y conserva la distancia y el `up` unitario; un
+  `dy` enorme no invierte la cámara; el zoom escala sin mover la cámara; el paneo mueve
+  foco y cámara por igual; arrastrar 80 px orbita y mover 1 px no; doble clic en XZ con
+  el modo elegir plano activo no agrega features y deja la cámara normal a XZ.
+  Test: `tests/test_ui_viewport_mouse.py` (11).
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -161,6 +178,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T10 (S12) órbita/paneo/zoom con el mouse + doble clic en plano alinea sin crear —
+  hecho (11 tests). Suite: 598 tests OK.
 - T9 (S11) esquinas del cubo → isométrica, botón casa, sombreado y hotspots — hecho
   (4 tests nuevos). Suite: 587 tests OK.
 - T8 (S9-S10) cubo rotulado + tríada de ejes + alineación animada al clic en vista o
