@@ -796,7 +796,16 @@ class Viewport(object):
                         for z in (box[2], box[5]):
                             corners.append((x, y, z))
         else:
-            corners = [(0.0, 0.0, 0.0)]
+            # Documento vacío: caja por defecto de ±50 mm. Con un solo punto en
+            # el origen la escala quedaba en ~1.1e-6 y los cuadrantes de plano
+            # se proyectaban a ±2e9 px (tapaban la pantalla y el pick devolvía
+            # plano en cualquier píxel) — hallazgo R3-001 del review.
+            corners = [
+                (x, y, z)
+                for x in (-50.0, 50.0)
+                for y in (-50.0, 50.0)
+                for z in (-50.0, 50.0)
+            ]
         half_width = 0.0
         half_height = 0.0
         for corner in corners:

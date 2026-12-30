@@ -39,6 +39,18 @@ class AppPlanePickTest(unittest.TestCase):
         self.assertTrue(window.viewport.plane_markers_visible())
         self.assertEqual(len(window.viewport.plane_markers()), 3)
 
+    def test_cuadrantes_de_plano_caen_dentro_de_la_pantalla(self):
+        window = self._window()
+        window.start_plane_pick()
+        vp = window.viewport
+        self.assertGreater(vp._parallel_scale, 10.0)
+        for marcador in vp.plane_markers():
+            for x, y in marcador["corners"]:
+                self.assertGreater(x, -200.0, marcador["name"])
+                self.assertLess(x, vp.width + 200.0, marcador["name"])
+                self.assertGreater(y, -200.0, marcador["name"])
+                self.assertLess(y, vp.height + 200.0, marcador["name"])
+
     def test_elegir_plano_crea_el_croquis_y_apaga_los_marcadores(self):
         window = self._window()
         window.start_plane_pick()
