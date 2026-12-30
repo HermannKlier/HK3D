@@ -604,7 +604,7 @@ class Viewport(object):
     # ------------------------------------------ planos de croquis (M13) --
 
     #: Semilado (mm) del cuadrado con que se muestra cada plano de origen.
-    PLANE_MARKER_HALF = 10.0
+    PLANE_MARKER_HALF = 25.0
     #: (nombre, normal saliente) de las 6 caras del cubo de vistas.
     CUBE_FACES = (
         ("superior", (0.0, 0.0, 1.0)),
@@ -644,14 +644,24 @@ class Viewport(object):
         """
         if not self._plane_markers:
             return []
+        origen_px = self.project((0.0, 0.0, 0.0))
         marcadores = []
         for name in ("XY", "XZ", "YZ"):
             esquinas = [self.project(punto) for punto in self._plane_quad_3d(name)]
-            etiqueta = (
+            centro = (
                 sum(p[0] for p in esquinas) / 4.0,
                 sum(p[1] for p in esquinas) / 4.0,
             )
-            marcadores.append({"name": name, "corners": esquinas, "label": etiqueta})
+            # La etiqueta va en el sector exterior del cuadrante (el vértice más
+            # lejano al origen proyectado), donde los tres planos no se solapan.
+            lejana = max(
+                esquinas,
+                key=lambda p: (p[0] - origen_px[0]) ** 2 + (p[1] - origen_px[1]) ** 2,
+            )
+            etiqueta = (0.35 * centro[0] + 0.65 * lejana[0], 0.35 * centro[1] + 0.65 * lejana[1])
+            marcadores.append(
+                {"name": name, "corners": esquinas, "label": etiqueta, "center": centro}
+            )
         return marcadores
 
     def pick_plane(self, x, y):
@@ -775,6 +785,31 @@ class Viewport(object):
         self._up = (0.0, 1.0, 0.0) if abs(normal[2]) > 0.5 else (0.0, 0.0, 1.0)
         self._fit_parallel_scale()
         return nombre
+
+    def set_plane_view(self, plane):
+        """Orienta la cámara normal al plano de croquis `plane` (M13c).
+
+        `plane` es un dict con `origin`, `normal` y `x_axis` (como
+        `hk3d.ui.app.PLANOS`). La cámara queda mirando la cara del plano, con el
+        eje X del croquis en horizontal: es la vista con la que se croquiza en 3D.
+        Devuelve el `up` resultante.
+        """
+        datos = dict(plane or {})
+        origen = tuple(float(c) for c in (datos.get("origin") or (0.0, 0.0, 0.0)))
+        normal = normalize(tuple(float(c) for c in (datos.get("normal") or (0.0, 0.0, 1.0))))
+        eje_x = normalize(tuple(float(c) for c in (datos.get("x_axis") or (1.0, 0.0, 0.0))))
+        arribe = normalize(_cross(normal, eje_x))
+        if _dot(arribe, arribe) < 1.0e-12:
+            arribe = (0.0, 0.0, 1.0)
+        distancia = _sub(self._position, self._focal_point)
+        largo = _dot(distancia, distancia) ** 0.5
+        if not (largo > 1.0):
+            largo = 300.0
+        self._focal_point = origen
+        self._position = _add(origen, _scale(normal, largo))
+        self._up = arribe
+        self._fit_parallel_scale()
+        return arribe
 
     def _basis(self):
         """Base de la cámara `(right, true_up, forward)` normalizada."""

@@ -611,6 +611,8 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
         splitter.setStretchFactor(2, 1)
+        self._splitter = splitter
+        splitter.setSizes([380, 620, 260])
 
         layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
@@ -772,6 +774,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sketch_menu.addSeparator()
         sketch_menu.addAction(self.action_solve_sketch)
         sketch_menu.addSeparator()
+        sketch_menu.addAction(self.action_new_sketch_plane)
         sketch_menu.addAction(self.action_sketch_focus)
 
         feature_menu = menubar.addMenu("Feature")
@@ -1027,7 +1030,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._reset_sketch_cursors()
         self._refresh_views(move_to_end=True)
         self.sketch_panel.enter_sketch(feature.id)
-        self.set_sketch_focus(True)
+        self._orient_view_to_plane(plano)
         self.statusBar().showMessage("croquis en la cara: %s" % feature.id)
         return feature.id
 
@@ -1078,9 +1081,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._reset_sketch_cursors()
         self._refresh_views(move_to_end=True)
         self.sketch_panel.enter_sketch(feature.id)
-        self.set_sketch_focus(True)
+        self._orient_view_to_plane(params.get("plane") or PLANOS["XY"])
         self.statusBar().showMessage("croquis nuevo: %s" % feature.id)
         return feature.id
+
+    def _orient_view_to_plane(self, plano):
+        """Deja la vista 3D mirando la cara del plano del croquis (no la oculta)."""
+        self._sketch_focus = False
+        self.viewport.set_plane_view(plano)
+        self.viewport_widget.setVisible(True)
+        self.viewport_widget._invalidate()
+        return self.viewport._up
 
     def _pick_tool(self, name):
         """Elige una herramienta de croquis; crea el croquis si no hay uno abierto."""
