@@ -99,6 +99,19 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   herramienta).
   Test: `tests/test_ui_sketcher_delete.py` (6).
 
+- **S8 — La vista 3D acompaña al croquis (M13c)**: `_fit_parallel_scale` usa la caja
+  por defecto de ±50 mm cuando el documento está vacío (antes `parallel_scale` quedaba en
+  1.1e-6 y los cuadrantes se iban a ±2·10⁹ px); `Viewport.set_plane_view(plane)` orienta
+  la cámara normal al plano del croquis con el eje X del croquis en horizontal;
+  `new_sketch` y `new_sketch_on_face` orientan la cámara en lugar de ocultar la vista 3D
+  («Croquis grande» sigue siendo un modo explícito); la acción «Elegir plano de croquis
+  (vista 3D)» también está en el menú Croquis. La barra de iconos pasa a dos filas y los
+  controles a dos filas, así el panel baja de 1005 px a 524 px de ancho mínimo y el
+  viewport deja de quedar aplastado a 160 px (queda en 342 px con la ventana en 1200).
+  Los cuadrantes crecen a 50 mm y la etiqueta de cada plano va en su sector exterior.
+  Test: `tests/test_ui_sketch_3d_view.py` (8) y contrato actualizado en
+  `tests/test_ui_start_planes.py`.
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -109,6 +122,8 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T7 (S8) cámara sana en documento vacío, vista 3D visible y orientada al plano, barra
+  compacta y cuadrantes de 50 mm — hecho (8 tests). Suite: 573 tests OK.
 - T6 (S7) botón Borrar + teclas Supr/Backspace + atajo en el menú — hecho (6 tests en
   `test_ui_sketcher_delete.py`). Suite: 565 tests OK.
 - T5 (S6) `arc_points`, `Arc` en `closed_loops`, orientación CCW del redondeo, pintado
