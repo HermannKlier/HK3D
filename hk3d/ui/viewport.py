@@ -356,6 +356,7 @@ class Viewport(object):
         self._explode_factor = 0.0
         self._offsets = {}
         self._section = None
+        self._plane_markers = False
         self._parallel_scale = 100.0
         self._position = (0.0, 0.0, 1000.0)
         self._focal_point = (0.0, 0.0, 0.0)
@@ -600,6 +601,181 @@ class Viewport(object):
         self._up = (0.0, 0.0, 1.0)
         self._fit_parallel_scale()
 
+    # ------------------------------------------ planos de croquis (M13) --
+
+    #: Semilado (mm) del cuadrado con que se muestra cada plano de origen.
+    PLANE_MARKER_HALF = 10.0
+    #: (nombre, normal saliente) de las 6 caras del cubo de vistas.
+    CUBE_FACES = (
+        ("superior", (0.0, 0.0, 1.0)),
+        ("inferior", (0.0, 0.0, -1.0)),
+        ("frontal", (0.0, -1.0, 0.0)),
+        ("posterior", (0.0, 1.0, 0.0)),
+        ("derecha", (1.0, 0.0, 0.0)),
+        ("izquierda", (-1.0, 0.0, 0.0)),
+    )
+    #: (margen, tamaño) en píxeles del cubo de vistas en la esquina superior derecha.
+    CUBE_MARGIN_PX = 10.0
+    CUBE_SIZE_PX = 62.0
+
+    def set_plane_markers(self, active=True):
+        """Muestra u oculta los cuadrantes XY/XZ/YZ para elegir plano de croquis."""
+        self._plane_markers = bool(active)
+        return self._plane_markers
+
+    def plane_markers_visible(self):
+        """True si los cuadrantes de plano están activos."""
+        return bool(self._plane_markers)
+
+    def _plane_quad_3d(self, name):
+        h = float(self.PLANE_MARKER_HALF)
+        if name == "XY":
+            return [(-h, -h, 0.0), (h, -h, 0.0), (h, h, 0.0), (-h, h, 0.0)]
+        if name == "XZ":
+            return [(-h, 0.0, -h), (h, 0.0, -h), (h, 0.0, h), (-h, 0.0, h)]
+        return [(0.0, -h, -h), (0.0, h, -h), (0.0, h, h), (0.0, -h, h)]
+
+    def plane_markers(self):
+        """Cuadrantes de los planos de origen proyectados a píxeles.
+
+        Lista vacía si los marcadores no están activos (ver `set_plane_markers`).
+        Cada entrada: `{"name": "XY"|"XZ"|"YZ", "corners": [(px, py) x 4],
+        "label": (px, py)}`.
+        """
+        if not self._plane_markers:
+            return []
+        marcadores = []
+        for name in ("XY", "XZ", "YZ"):
+            esquinas = [self.project(punto) for punto in self._plane_quad_3d(name)]
+            etiqueta = (
+                sum(p[0] for p in esquinas) / 4.0,
+                sum(p[1] for p in esquinas) / 4.0,
+            )
+            marcadores.append({"name": name, "corners": esquinas, "label": etiqueta})
+        return marcadores
+
+    def pick_plane(self, x, y):
+        """Plano de origen cuyo cuadrante contiene `(x, y)`, o None.
+
+        Si la cámara es tan oblicua que dos cuadrantes se solapan en el píxel,
+        gana el del centro más cercano a la cámara. Con los marcadores apagados
+        devuelve None.
+        """
+        if not self._plane_markers:
+            return None
+        origen, direccion = self._ray(float(x), float(y))
+        normales = {
+            "XY": (0.0, 0.0, 1.0),
+            "XZ": (0.0, 1.0, 0.0),
+            "YZ": (1.0, 0.0, 0.0),
+        }
+        candidatos = []
+        for name in ("XY", "XZ", "YZ"):
+            esquinas = [self.project(punto) for punto in self._plane_quad_3d(name)]
+            if not _point_in_polygon((float(x), float(y)), esquinas):
+                continue
+            normal = normales[name]
+            denominador = _dot(direccion, normal)
+            if abs(denominador) < 1.0e-12:
+                continue
+            # El plano de origen pasa por (0, 0, 0): t = -(origen · n) / (dir · n).
+            alcance = -_dot(origen, normal) / denominador
+            if alcance <= 0.0:
+                continue
+            candidatos.append((alcance, name))
+        if not candidatos:
+            return None
+        candidatos.sort()
+        return candidatos[0][1]
+
+    # ------------------------------------------- cubo de vistas (M13) ---
+
+    @classmethod
+    def _cube_face_corners(cls, normal):
+        """Las 4 esquinas (cubo unitario) de la cara con esa normal saliente."""
+        nx, ny, nz = normal
+        eje = (0.0, 0.0, 1.0) if abs(nz) < 0.5 else (1.0, 0.0, 0.0)
+        t1 = normalize(_cross(normal, eje))
+        t2 = _cross(normal, t1)
+        esquinas = []
+        for signo1, signo2 in ((1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)):
+            esquinas.append(
+                (
+                    nx + signo1 * t1[0] + signo2 * t2[0],
+                    ny + signo1 * t1[1] + signo2 * t2[1],
+                    nz + signo1 * t1[2] + signo2 * t2[2],
+                )
+            )
+        return esquinas
+
+    def view_cube_faces(self):
+        """Caras visibles del cubo de vistas con su polígono en píxeles.
+
+        Cada entrada: `{"name", "polygon": [(px, py) x 4], "center": (px, py)}`,
+        ordenada de la cara más cercana a la cámara a la más lejana.
+        """
+        right, up, forward = self._basis()
+        tamano = float(self.CUBE_SIZE_PX)
+        margen = float(self.CUBE_MARGIN_PX)
+        cx = float(self.width) - margen - tamano * 0.5
+        cy = margen + tamano * 0.5
+        escala = tamano * 0.30
+        caras = []
+        for name, normal in self.CUBE_FACES:
+            if _dot(normal, forward) >= -1.0e-9:
+                continue
+            poligono = []
+            for esquina in self._cube_face_corners(normal):
+                poligono.append(
+                    (
+                        cx + _dot(esquina, right) * escala,
+                        cy - _dot(esquina, up) * escala,
+                    )
+                )
+            centro = (
+                sum(p[0] for p in poligono) / 4.0,
+                sum(p[1] for p in poligono) / 4.0,
+            )
+            caras.append(
+                {
+                    "name": name,
+                    "polygon": poligono,
+                    "center": centro,
+                    "depth": _dot(normal, forward),
+                }
+            )
+        caras.sort(key=lambda cara: cara["depth"])
+        return [{"name": c["name"], "polygon": c["polygon"], "center": c["center"]} for c in caras]
+
+    def pick_view_cube(self, x, y):
+        """Cara del cubo de vistas bajo el píxel (`"superior"`, `"frontal"`...), o None."""
+        for cara in self.view_cube_faces():
+            if _point_in_polygon((float(x), float(y)), cara["polygon"]):
+                return cara["name"]
+        return None
+
+    def set_view(self, name):
+        """Reorienta la cámara ortográfica a una cara de cubo (vista de frente).
+
+        `"superior"`, `"inferior"`, `"frontal"`, `"posterior"`, `"derecha"` o
+        `"izquierda"`. Devuelve el nombre normalizado; `ValueError` si no existe.
+        """
+        nombre = str(name).strip().lower()
+        normales = dict(self.CUBE_FACES)
+        if nombre not in normales:
+            raise ValueError(
+                "vista desconocida: %r (use %s)" % (name, ", ".join(sorted(normales)))
+            )
+        normal = normales[nombre]
+        distancia = _sub(self._position, self._focal_point)
+        largo = _dot(distancia, distancia) ** 0.5
+        if not (largo > 0.0):
+            largo = self._parallel_scale * 3.0
+        self._position = _add(self._focal_point, _scale(normal, largo))
+        self._up = (0.0, 1.0, 0.0) if abs(normal[2]) > 0.5 else (0.0, 0.0, 1.0)
+        self._fit_parallel_scale()
+        return nombre
+
     def _basis(self):
         """Base de la cámara `(right, true_up, forward)` normalizada."""
         forward = normalize(_sub(self._focal_point, self._position))
@@ -620,7 +796,16 @@ class Viewport(object):
                         for z in (box[2], box[5]):
                             corners.append((x, y, z))
         else:
-            corners = [(0.0, 0.0, 0.0)]
+            # Documento vacío: caja por defecto de ±50 mm. Con un solo punto en
+            # el origen la escala quedaba en ~1.1e-6 y los cuadrantes de plano
+            # se proyectaban a ±2e9 px (tapaban la pantalla y el pick devolvía
+            # plano en cualquier píxel) — hallazgo R3-001 del review.
+            corners = [
+                (x, y, z)
+                for x in (-50.0, 50.0)
+                for y in (-50.0, 50.0)
+                for z in (-50.0, 50.0)
+            ]
         half_width = 0.0
         half_height = 0.0
         for corner in corners:
@@ -1079,6 +1264,10 @@ def _build_widget_class():
 
         #: Emitida con la `Ref` pickeada cuando el clic da sobre geometría.
         refPicked = QtCore.Signal(object)
+        #: Emitida con el nombre del plano de origen elegido (M13, S3).
+        planePicked = QtCore.Signal(str)
+        #: Emitida con la vista elegida en el cubo de vistas (M13, S4).
+        viewChanged = QtCore.Signal(str)
 
         def __init__(
             self,
@@ -1144,17 +1333,56 @@ def _build_widget_class():
             self._invalidate()
             super().resizeEvent(event)
 
+        def paint_overlays(self, painter):
+            """Dibuja los cuadrantes de plano y el cubo de vistas (M13, S3/S4)."""
+            vp = self.viewport
+            if vp.plane_markers_visible():
+                for marcador in vp.plane_markers():
+                    poligono = QtGui.QPolygonF(
+                        [QtCore.QPointF(float(x), float(y)) for x, y in marcador["corners"]]
+                    )
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#e0a800"), 1.6))
+                    painter.setBrush(QtGui.QColor(255, 213, 79, 90))
+                    painter.drawPolygon(poligono)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#7a5c00"), 1.4))
+                    painter.drawText(
+                        QtCore.QPointF(float(marcador["label"][0]) - 8.0, float(marcador["label"][1]) + 4.0),
+                        marcador["name"],
+                    )
+            for cara in vp.view_cube_faces():
+                poligono = QtGui.QPolygonF(
+                    [QtCore.QPointF(float(x), float(y)) for x, y in cara["polygon"]]
+                )
+                painter.setPen(QtGui.QPen(QtGui.QColor("#51606f"), 1.2))
+                painter.setBrush(QtGui.QColor(236, 239, 243, 220))
+                painter.drawPolygon(poligono)
+            painter.setBrush(QtCore.Qt.NoBrush)
+
         def paintEvent(self, event):
             painter = QtGui.QPainter(self)
             try:
+                painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
                 painter.drawImage(0, 0, self.render_image())
+                self.paint_overlays(painter)
             finally:
                 painter.end()
 
         def mousePressEvent(self, event):
             if event.button() == QtCore.Qt.LeftButton:
                 position = event.position() if hasattr(event, "position") else event.pos()
-                self.pick_at(float(position.x()), float(position.y()))
+                x, y = float(position.x()), float(position.y())
+                vista = self.viewport.pick_view_cube(x, y)
+                if vista is not None:
+                    self.viewport.set_view(vista)
+                    self._invalidate()
+                    self.viewChanged.emit(vista)
+                    return
+                if self.viewport.plane_markers_visible():
+                    plano = self.viewport.pick_plane(x, y)
+                    if plano is not None:
+                        self.planePicked.emit(plano)
+                        return
+                self.pick_at(x, y)
             super().mousePressEvent(event)
 
     ViewportWidget.__qualname__ = "ViewportWidget"

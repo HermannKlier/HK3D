@@ -563,6 +563,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._syncing = False
         self._sketch_cursors = {}
         self.active_sketch_id = None
+        self.plane_pick_mode = False
         self.rectangle_width = None
         self.rectangle_height = None
         self.extrude_depth = None
@@ -630,6 +631,9 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self.action_new_sketch_yz = self._make_action(
             "Nuevo croquis en plano YZ", lambda: self.new_sketch("YZ")
+        )
+        self.action_new_sketch_plane = self._make_action(
+            "Elegir plano de croquis (vista 3D)", self.start_plane_pick
         )
         self.action_new_guided = self._make_action(
             "Nuevo… (elegir tipo)", self.new_guided
@@ -714,8 +718,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "Seleccionar", lambda: self._pick_tool("select")
         )
         self.action_delete_selected = self._make_action(
-            "Borrar seleccionado", lambda: (self.sketch_panel.delete_selected(), self.solve_sketch())
+            "Borrar seleccionado", self._delete_selected_in_sketch
         )
+        self.action_delete_selected.setShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Delete))
         self.action_add_extrude = self._make_action(
             "Agregar extrusión", self.add_extrude
         )
@@ -730,6 +735,7 @@ class MainWindow(QtWidgets.QMainWindow):
         doc_menu.addAction(self.action_new_sketch)
         doc_menu.addAction(self.action_new_sketch_xz)
         doc_menu.addAction(self.action_new_sketch_yz)
+        doc_menu.addAction(self.action_new_sketch_plane)
         doc_menu.addAction(self.action_sketch_on_face)
         doc_menu.addSeparator()
         doc_menu.addAction(self.action_export_step)
@@ -781,6 +787,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sketch_panel.solved.connect(self._on_sketch_solved)
         self.sketch_panel.conflictDetected.connect(self._on_sketch_conflict)
         self.viewport_widget.refPicked.connect(self._on_ref_picked)
+        self.viewport_widget.planePicked.connect(self._on_plane_picked)
+        self.viewport_widget.viewChanged.connect(self._on_view_changed)
 
     def _bind_document(self):
         self._reset_sketch_cursors()
@@ -1022,6 +1030,40 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_sketch_focus(True)
         self.statusBar().showMessage("croquis en la cara: %s" % feature.id)
         return feature.id
+
+    def _delete_selected_in_sketch(self):
+        """Borra lo seleccionado en el croquis activo y resuelve (menú / Supr)."""
+        panel = self.sketch_panel
+        if panel.sketch is None:
+            return None
+        return panel.delete_selection()
+
+    def start_plane_pick(self):
+        """Modo elegir plano (M13, S3): muestra XY/XZ/YZ y espera un clic en la vista."""
+        self.plane_pick_mode = True
+        self.viewport_widget.viewport.set_plane_markers(True)
+        self.viewport_widget._invalidate()
+        self.statusBar().showMessage("Elegí un plano (XY, XZ, YZ) en la vista 3D")
+        return self.plane_pick_mode
+
+    def cancel_plane_pick(self):
+        """Apaga el modo elegir plano y los cuadrantes del viewport."""
+        self.plane_pick_mode = False
+        self.viewport_widget.viewport.set_plane_markers(False)
+        self.viewport_widget._invalidate()
+        return self.plane_pick_mode
+
+    @QtCore.Slot(str)
+    def _on_plane_picked(self, name):
+        """Clic en un cuadrante: crea el croquis en ese plano y sale del modo."""
+        if not self.plane_pick_mode:
+            return None
+        self.cancel_plane_pick()
+        return self.new_sketch(name)
+
+    @QtCore.Slot(str)
+    def _on_view_changed(self, name):
+        self.statusBar().showMessage("vista: %s" % name)
 
     def new_sketch(self, plane=None):
         """Agrega una feature `"sketch"` vacía (en el plano pedido), entra y devuelve su id."""
