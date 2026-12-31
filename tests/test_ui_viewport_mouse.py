@@ -138,6 +138,60 @@ class WidgetMouseTest(unittest.TestCase):
         self.assertEqual(_direccion(widget.viewport), antes)
 
 
+class AnimacionInterrumpidaTest(unittest.TestCase):
+    """Correcciones del review: espera de doble clic, antipodal y cancelación."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _widget(self):
+        widget = ViewportWidget(Document(name="w"), OccBackend(), width=800, height=600)
+        widget.viewport.set_camera(
+            position=(300.0, 300.0, 300.0),
+            focal_point=(0.0, 0.0, 0.0),
+            up=(0.0, 0.0, 1.0),
+            parallel_scale=120.0,
+        )
+        return widget
+
+    def test_espera_por_defecto_cubre_el_doble_clic_del_sistema(self):
+        widget = self._widget()
+        self.assertIsNone(widget.plane_click_delay_ms)
+        widget.viewport.set_plane_markers(True)
+        etiqueta = [m for m in widget.viewport.plane_markers() if m["name"] == "XY"][0]["label"]
+        widget.click_at(etiqueta[0], etiqueta[1])
+        self.assertTrue(widget.has_pending_plane_click())
+        self.assertGreaterEqual(
+            widget._plane_timer.interval(), QtWidgets.QApplication.doubleClickInterval()
+        )
+
+    def test_blend_antipodal_no_se_queda_clavado(self):
+        vp = _viewport()
+        inicial = vp.camera_state()
+        opuesto = dict(inicial)
+        opuesto["position"] = tuple(-c for c in inicial["position"])
+        medio = vp.blend_camera(inicial, opuesto, 0.5)
+        vector = [medio["position"][i] - medio["focal_point"][i] for i in range(3)]
+        largo = sum(c * c for c in vector) ** 0.5
+        direccion = [c / largo for c in vector]
+        base = _direccion(vp)
+        producto = sum(direccion[i] * base[i] for i in range(3))
+        self.assertLess(abs(producto), 0.2)
+
+    def test_arrastrar_cancela_la_animacion_en_curso(self):
+        widget = self._widget()
+        widget.animate_to_view("superior", duration_ms=5000)
+        self.assertTrue(widget.is_animating())
+        widget.drag_start(200.0, 200.0)
+        widget.drag_move(260.0, 200.0)
+        widget.drag_end()
+        self.assertFalse(widget.is_animating())
+        tras_arrastre = _direccion(widget.viewport)
+        widget.finish_animation()  # no debe haber nada pendiente que pise la cámara
+        self.assertEqual(_direccion(widget.viewport), tras_arrastre)
+
+
 class DobleClicPlanoTest(unittest.TestCase):
     """Doble clic en un cuadrante: alinea la vista y NO crea croquis."""
 

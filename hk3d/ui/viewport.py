@@ -1000,7 +1000,14 @@ class Viewport(object):
         dir_b, largo_b = _dir_largo(b)
         mezcla = tuple(dir_a[i] + (dir_b[i] - dir_a[i]) * avance for i in range(3))
         if _dot(mezcla, mezcla) ** 0.5 < 1.0e-9:
-            direccion = dir_a
+            # Direcciones opuestas: no hay suma que normalizar; se gira π rad
+            # alrededor de un eje perpendicular a `dir_a` (slerp).
+            base = (0.0, 0.0, 1.0) if abs(dir_a[2]) < 0.9 else (1.0, 0.0, 0.0)
+            eje = _cross(dir_a, base)
+            if _dot(eje, eje) < 1.0e-12:
+                eje = _cross(dir_a, (1.0, 0.0, 0.0))
+            eje = normalize(eje)
+            direccion = normalize(_rotate_about(dir_a, eje, math.pi * avance))
         else:
             direccion = normalize(mezcla)
         largo = math.exp(
@@ -1672,7 +1679,10 @@ def _build_widget_class():
             self._hover_target = None
             self._drag = None
             self._drag_threshold_px = 3.0
-            self.plane_click_delay_ms = 260
+            #: Espera del clic simple en plano antes de crear el croquis. `None`
+            #: = intervalo de doble clic de la plataforma + 50 ms (el doble clic
+            #: nunca llega tarde aunque el sistema use 500 ms).
+            self.plane_click_delay_ms = None
             self._pending_plane = None
             self._plane_timer = None
             self.setMinimumSize(160, 120)
@@ -1760,6 +1770,13 @@ def _build_widget_class():
             self._invalidate()
             return estado
 
+        def cancel_animation(self):
+            """Cancela la animación en curso sin mover la cámara actual."""
+            self._animation = None
+            if self._timer is not None:
+                self._timer.stop()
+            return None
+
         def finish_animation(self):
             """Termina ya la animación en curso y deja la cámara en el blanco."""
             animacion = self._animation
@@ -1796,6 +1813,7 @@ def _build_widget_class():
                 if math.hypot(float(x) - arrastre["x0"], float(y) - arrastre["y0"]) < self._drag_threshold_px:
                     return None
                 arrastre["activo"] = True
+                self.cancel_animation()
             arrastre["x"] = float(x)
             arrastre["y"] = float(y)
             if arrastre["pan"]:
@@ -1813,6 +1831,7 @@ def _build_widget_class():
 
         def wheel_at(self, x, y, delta):
             """Rueda del mouse: acerca (`delta` > 0) o aleja la vista."""
+            self.cancel_animation()
             factor = 1.12 ** (-float(delta) / 120.0)
             escala = self.viewport.zoom_by(factor)
             self._invalidate()
@@ -1862,13 +1881,19 @@ def _build_widget_class():
             if self.viewport.plane_markers_visible():
                 plano = self.viewport.pick_plane(x, y)
                 if plano is not None:
-                    if int(self.plane_click_delay_ms) > 0:
+                    espera = self.plane_click_delay_ms
+                    if espera is None:
+                        espera = (
+                            QtWidgets.QApplication.doubleClickInterval() + 50
+                        )
+                    espera = int(espera)
+                    if espera > 0:
                         self._pending_plane = plano
                         if self._plane_timer is None:
                             self._plane_timer = QtCore.QTimer(self)
                             self._plane_timer.setSingleShot(True)
                             self._plane_timer.timeout.connect(self.flush_plane_click)
-                        self._plane_timer.start(int(self.plane_click_delay_ms))
+                        self._plane_timer.start(espera)
                         return "plano:%s" % plano
                     self.planePicked.emit(plano)
                     return "plano:%s" % plano
