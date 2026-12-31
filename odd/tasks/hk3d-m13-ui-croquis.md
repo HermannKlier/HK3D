@@ -99,6 +99,75 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   herramienta).
   Test: `tests/test_ui_sketcher_delete.py` (6).
 
+- **S8 — La vista 3D acompaña al croquis (M13c)**: `_fit_parallel_scale` usa la caja
+  por defecto de ±50 mm cuando el documento está vacío (antes `parallel_scale` quedaba en
+  1.1e-6 y los cuadrantes se iban a ±2·10⁹ px); `Viewport.set_plane_view(plane)` orienta
+  la cámara normal al plano del croquis con el eje X del croquis en horizontal;
+  `new_sketch` y `new_sketch_on_face` orientan la cámara en lugar de ocultar la vista 3D
+  («Croquis grande» sigue siendo un modo explícito); la acción «Elegir plano de croquis
+  (vista 3D)» también está en el menú Croquis. La barra de iconos pasa a dos filas y los
+  controles a dos filas, así el panel baja de 1005 px a 524 px de ancho mínimo y el
+  viewport deja de quedar aplastado a 160 px (queda en 342 px con la ventana en 1200).
+  Los cuadrantes crecen a 50 mm y la etiqueta de cada plano va en su sector exterior.
+  Test: `tests/test_ui_sketch_3d_view.py` (8) y contrato actualizado en
+  `tests/test_ui_start_planes.py`.
+
+- **S9 — Cubo de vistas rotulado con tríada de ejes (M14)**: `Viewport.CUBE_LABELS`
+  (SUPERIOR / INFERIOR / FRONTAL / POSTERIOR / DERECHA / IZQUIERDA) y
+  `CUBE_SHORT_LABELS` (SUP / INF / FRONT / POST / DER / IZQ) por si el nombre no entra en
+  la cara; `view_cube_faces()` devuelve `label` y `short`; `axis_triad()` da los ejes X
+  (rojo `#d64545`), Y (verde `#2f9e44`) y Z (azul `#1c7ed6`) proyectados según la cámara,
+  dibujados fuera del cubo (abajo a la izquierda). El cubo mide 92 px; el pintor usa el
+  rótulo corto cuando el largo excede el 82 % del ancho de la cara.
+  Test: `tests/test_ui_view_cube_alignment.py`.
+
+- **S10 — Alineación animada al elegir vista o plano (M14)**: `Viewport.camera_state()`,
+  `apply_camera()`, `camera_target_view(name)`, `camera_target_plane(plane)` y
+  `blend_camera(a, b, t)` (foco lineal, dirección normalizada sobre la esfera, distancia
+  y escala geométricas, `up` ortogonalizado). El widget expone `animate_to`,
+  `animate_from`, `animate_to_view`, `animate_to_plane`, `is_animating()`,
+  `finish_animation()` (QTimer 16 ms, smoothstep, 220 ms por defecto) y `click_at(x, y)`
+  que resuelve cubo → plano → geometría devolviendo `"vista:<n>"`, `"plano:<n>"` o la Ref.
+  Un clic en una cara del cubo anima hasta esa vista; un clic en un cuadrante de plano
+  crea el croquis y **anima** la cámara desde la vista actual hasta quedar normal a la
+  cara de trabajo (`MainWindow._on_plane_picked`). Criterios: `blend_camera` en t=0 y t=1
+  reproduce los extremos y en t=0.5 la dirección y el `up` unitario quedan a medio
+  camino; tras `finish_animation()` la dirección cámara→foco es la normal del plano
+  (±1e-6).
+  Test: `tests/test_ui_view_cube_alignment.py` (10).
+
+- **S11 — Esquinas del cubo → vista isométrica, botón casa y presentación (M15)**:
+  `Viewport.view_cube_corners()` devuelve las esquinas del cubo sobre caras visibles
+  (7 en isométrica) con hotspot cuadrado de 11 px, `center` y `view` = dirección unitaria
+  de la esquina; `home_rect()` da el botón «casa» fuera del cubo; `pick_view_cube_target(x,
+  y)` resuelve **casa → esquina → cara** y devuelve `{"kind", "name", "view"}`;
+  `set_view_direction(direction)` / `camera_target_direction(direction)` orientan la cámara
+  a lo largo de una dirección (isométrica desde una esquina, `up` = +Z salvo dirección casi
+  vertical) y `set_view("isometrica")` equivale a (1, 1, 1). Un clic en una esquina del
+  cubo lleva la cámara a la vista isométrica desde esa esquina (con `up` +Z, los tres ejes
+  a la vista) y anima la transición; el botón «casa» vuelve a la isométrica (1, 1, 1).
+  Presentación: cubo de 104 px, sombreado distinto por orientación de cara
+  (superior/frontal/derecha más claras/oscuras), hotspots de esquina azules con resaltado
+  al pasar el mouse (`hover_at`, `mouseMoveEvent`) y botón «casa» con glifo de techo.
+  Tests: `tests/test_ui_view_cube_alignment.py` (14).
+
+- **S12 — Órbita, paneo y zoom con el mouse; doble clic en plano alinea sin croquizar
+  (M16)**: en `Viewport`, `orbit_by(dx_px, dy_px)` (yaw alrededor de Z del mundo, pitch
+  alrededor del eje derecho, distancia al foco constante, pitch limitado a
+  ±(90° − 2°) para no invertir), `zoom_by(factor)` (escala acotada a [1e-3, 1e6]) y
+  `pan_by(dx_px, dy_px)` (mueve foco y cámara juntos). En el widget:
+  `drag_start/drag_move/drag_end` (umbral 3 px; con Shift panea, sin Shift orbita),
+  `wheel_at(x, y, delta)` = `1.12 ** (-delta/120)`, y el clic se dispara **al soltar**
+  si no hubo arrastre. Doble clic en un cuadrante → `double_click_at` alinea la vista a
+  ese plano (animado) y emite `planeAligned` **sin crear croquis**; para no disparar la
+  creación con el primer clic, el clic en plano se difiere `plane_click_delay_ms` (260 ms)
+  y se confirma con `flush_plane_click()` (o se cancela con el doble clic).
+  Criterios: orbitar cambia la dirección y conserva la distancia y el `up` unitario; un
+  `dy` enorme no invierte la cámara; el zoom escala sin mover la cámara; el paneo mueve
+  foco y cámara por igual; arrastrar 80 px orbita y mover 1 px no; doble clic en XZ con
+  el modo elegir plano activo no agrega features y deja la cámara normal a XZ.
+  Test: `tests/test_ui_viewport_mouse.py` (11).
+
 ## Tasks
 
 - T1 (S2) `hk3d/sketch/fillet.py` + tests de geometría — hecho (6 tests).
@@ -109,6 +178,14 @@ croquis** (cuadrantes XY/XZ/YZ) y el **cubo de vistas**, como en Fusion 360.
   `test_ui_view_cube.py`).
 - T4 (S5) integración en `MainWindow` + tests, suite completa — hecho (4 tests en
   `test_ui_app_planes.py`).
+- T10 (S12) órbita/paneo/zoom con el mouse + doble clic en plano alinea sin crear —
+  hecho (11 tests). Suite: 598 tests OK.
+- T9 (S11) esquinas del cubo → isométrica, botón casa, sombreado y hotspots — hecho
+  (4 tests nuevos). Suite: 587 tests OK.
+- T8 (S9-S10) cubo rotulado + tríada de ejes + alineación animada al clic en vista o
+  plano — hecho (10 tests). Suite: 583 tests OK.
+- T7 (S8) cámara sana en documento vacío, vista 3D visible y orientada al plano, barra
+  compacta y cuadrantes de 50 mm — hecho (8 tests). Suite: 573 tests OK.
 - T6 (S7) botón Borrar + teclas Supr/Backspace + atajo en el menú — hecho (6 tests en
   `test_ui_sketcher_delete.py`). Suite: 565 tests OK.
 - T5 (S6) `arc_points`, `Arc` en `closed_loops`, orientación CCW del redondeo, pintado

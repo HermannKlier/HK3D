@@ -36,8 +36,14 @@ class PlanePickTest(unittest.TestCase):
             self.assertEqual(len(marcador["label"]), 2)
             xs = [p[0] for p in marcador["corners"]]
             ys = [p[1] for p in marcador["corners"]]
-            self.assertAlmostEqual(marcador["label"][0], sum(xs) / 4.0, places=6)
-            self.assertAlmostEqual(marcador["label"][1], sum(ys) / 4.0, places=6)
+            self.assertEqual(len(marcador["center"]), 2)
+            self.assertAlmostEqual(marcador["center"][0], sum(xs) / 4.0, places=6)
+            self.assertAlmostEqual(marcador["center"][1], sum(ys) / 4.0, places=6)
+            # La etiqueta cae dentro del cuadrante (sector exterior).
+            self.assertGreaterEqual(marcador["label"][0], min(xs) - 1e-6)
+            self.assertLessEqual(marcador["label"][0], max(xs) + 1e-6)
+            self.assertGreaterEqual(marcador["label"][1], min(ys) - 1e-6)
+            self.assertLessEqual(marcador["label"][1], max(ys) + 1e-6)
 
     def test_cada_cuadrante_se_pickea_en_su_region(self):
         # Los tres cuadrantes se tocan en el origen proyectado: se elige el

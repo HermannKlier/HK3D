@@ -50,6 +50,7 @@ PyVista/VTK y PySide6.
 """
 
 import math
+import time
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
@@ -70,6 +71,13 @@ from ..kernel.shapes import (
     unique_subshapes,
     vertex_point,
 )
+
+#: Planos de origen para alinear la vista desde el widget (mismos datos que app.PLANOS).
+PLANOS_DEFAULT = {
+    "XY": {"name": "XY", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "x_axis": [1.0, 0.0, 0.0]},
+    "XZ": {"name": "XZ", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0], "x_axis": [1.0, 0.0, 0.0]},
+    "YZ": {"name": "YZ", "origin": [0.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0], "x_axis": [0.0, 1.0, 0.0]},
+}
 
 __all__ = [
     "DEFAULT_HEIGHT",
@@ -144,6 +152,18 @@ def _add(a, b):
 
 def _scale(a, factor):
     return (float(a[0]) * factor, float(a[1]) * factor, float(a[2]) * factor)
+
+
+def _rotate_about(vec, axis, angle):
+    """Rota `vec` alrededor de `axis` (unitario) un `angle` en radianes (Rodrigues)."""
+    coseno = math.cos(angle)
+    seno = math.sin(angle)
+    proyeccion = _dot(axis, vec)
+    cruz = _cross(axis, vec)
+    return tuple(
+        float(vec[i]) * coseno + cruz[i] * seno + axis[i] * proyeccion * (1.0 - coseno)
+        for i in range(3)
+    )
 
 
 def _point_plane_basis(normal):
@@ -604,7 +624,7 @@ class Viewport(object):
     # ------------------------------------------ planos de croquis (M13) --
 
     #: Semilado (mm) del cuadrado con que se muestra cada plano de origen.
-    PLANE_MARKER_HALF = 10.0
+    PLANE_MARKER_HALF = 25.0
     #: (nombre, normal saliente) de las 6 caras del cubo de vistas.
     CUBE_FACES = (
         ("superior", (0.0, 0.0, 1.0)),
@@ -615,8 +635,36 @@ class Viewport(object):
         ("izquierda", (-1.0, 0.0, 0.0)),
     )
     #: (margen, tamaño) en píxeles del cubo de vistas en la esquina superior derecha.
-    CUBE_MARGIN_PX = 10.0
-    CUBE_SIZE_PX = 62.0
+    CUBE_MARGIN_PX = 12.0
+    CUBE_SIZE_PX = 104.0
+    #: Lado (px) del hotspot de esquina del cubo (clic → vista isométrica).
+    CUBE_CORNER_PX = 11.0
+    #: Lado (px) del botón «casa» del cubo (clic → vista isométrica por defecto).
+    CUBE_HOME_PX = 20.0
+    #: Rótulo en español de cada cara del cubo (como Fusion: SUPERIOR, FRONTAL...).
+    CUBE_LABELS = {
+        "superior": "SUPERIOR",
+        "inferior": "INFERIOR",
+        "frontal": "FRONTAL",
+        "posterior": "POSTERIOR",
+        "derecha": "DERECHA",
+        "izquierda": "IZQUIERDA",
+    }
+    #: Rótulo corto para caras angostas del cubo (cuando el nombre no entra).
+    CUBE_SHORT_LABELS = {
+        "superior": "SUP",
+        "inferior": "INF",
+        "frontal": "FRONT",
+        "posterior": "POST",
+        "derecha": "DER",
+        "izquierda": "IZQ",
+    }
+    #: Ejes del tríada del cubo: (letra, vector, color).
+    AXIS_TRIAD = (
+        ("X", (1.0, 0.0, 0.0), "#d64545"),
+        ("Y", (0.0, 1.0, 0.0), "#2f9e44"),
+        ("Z", (0.0, 0.0, 1.0), "#1c7ed6"),
+    )
 
     def set_plane_markers(self, active=True):
         """Muestra u oculta los cuadrantes XY/XZ/YZ para elegir plano de croquis."""
@@ -644,14 +692,24 @@ class Viewport(object):
         """
         if not self._plane_markers:
             return []
+        origen_px = self.project((0.0, 0.0, 0.0))
         marcadores = []
         for name in ("XY", "XZ", "YZ"):
             esquinas = [self.project(punto) for punto in self._plane_quad_3d(name)]
-            etiqueta = (
+            centro = (
                 sum(p[0] for p in esquinas) / 4.0,
                 sum(p[1] for p in esquinas) / 4.0,
             )
-            marcadores.append({"name": name, "corners": esquinas, "label": etiqueta})
+            # La etiqueta va en el sector exterior del cuadrante (el vértice más
+            # lejano al origen proyectado), donde los tres planos no se solapan.
+            lejana = max(
+                esquinas,
+                key=lambda p: (p[0] - origen_px[0]) ** 2 + (p[1] - origen_px[1]) ** 2,
+            )
+            etiqueta = (0.35 * centro[0] + 0.65 * lejana[0], 0.35 * centro[1] + 0.65 * lejana[1])
+            marcadores.append(
+                {"name": name, "corners": esquinas, "label": etiqueta, "center": centro}
+            )
         return marcadores
 
     def pick_plane(self, x, y):
@@ -708,18 +766,24 @@ class Viewport(object):
             )
         return esquinas
 
-    def view_cube_faces(self):
-        """Caras visibles del cubo de vistas con su polígono en píxeles.
-
-        Cada entrada: `{"name", "polygon": [(px, py) x 4], "center": (px, py)}`,
-        ordenada de la cara más cercana a la cámara a la más lejana.
-        """
+    def _cube_projection(self):
+        """Base de la cámara y centro/escala en píxeles del cubo de vistas."""
         right, up, forward = self._basis()
         tamano = float(self.CUBE_SIZE_PX)
         margen = float(self.CUBE_MARGIN_PX)
         cx = float(self.width) - margen - tamano * 0.5
         cy = margen + tamano * 0.5
         escala = tamano * 0.30
+        return right, up, forward, cx, cy, escala
+
+    def view_cube_faces(self):
+        """Caras visibles del cubo de vistas con su polígono en píxeles.
+
+        Cada entrada: `{"name", "label", "short", "polygon": [(px, py) x 4],
+        "center": (px, py)}`, ordenada de la cara más cercana a la cámara a la
+        más lejana.
+        """
+        right, up, forward, cx, cy, escala = self._cube_projection()
         caras = []
         for name, normal in self.CUBE_FACES:
             if _dot(normal, forward) >= -1.0e-9:
@@ -745,7 +809,113 @@ class Viewport(object):
                 }
             )
         caras.sort(key=lambda cara: cara["depth"])
-        return [{"name": c["name"], "polygon": c["polygon"], "center": c["center"]} for c in caras]
+        return [
+            {
+                "name": c["name"],
+                "label": self.CUBE_LABELS.get(c["name"], c["name"].upper()),
+                "short": self.CUBE_SHORT_LABELS.get(c["name"], c["name"][:4].upper()),
+                "polygon": c["polygon"],
+                "center": c["center"],
+            }
+            for c in caras
+        ]
+
+    def axis_triad(self):
+        """Tríada de ejes X/Y/Z de colores junto al cubo de vistas (como Fusion).
+
+        Cada entrada: `{"axis", "color", "from": (px, py), "to": (px, py),
+        "label": (px, py)}`. La dirección en pantalla sale de la base de la cámara.
+        """
+        right, up, _forward = self._basis()
+        tamano = float(self.CUBE_SIZE_PX)
+        margen = float(self.CUBE_MARGIN_PX)
+        origen = (
+            float(self.width) - margen - tamano * 1.25,
+            margen + tamano * 0.98,
+        )
+        largo = tamano * 0.30
+        ejes = []
+        for nombre, vector, color in self.AXIS_TRIAD:
+            dx = _dot(vector, right) * largo
+            dy = -_dot(vector, up) * largo
+            extremo = (origen[0] + dx, origen[1] + dy)
+            ejes.append(
+                {
+                    "axis": nombre,
+                    "color": color,
+                    "from": origen,
+                    "to": extremo,
+                    "label": (extremo[0] + (6.0 if dx >= 0 else -6.0), extremo[1] + (10.0 if dy >= 0 else -2.0)),
+                }
+            )
+        return ejes
+
+    def view_cube_corners(self):
+        """Esquinas visibles del cubo con su hotspot cuadrado en píxeles (S11).
+
+        Cada entrada: `{"name": "isometrica", "view": (dx, dy, dz) unitaria,
+        "center": (px, py), "polygon": [(px, py) x 4]}`. Un clic en una esquina
+        lleva la cámara a la vista isométrica desde esa esquina (todos los ejes).
+        """
+        right, up, forward, cx, cy, escala = self._cube_projection()
+        lado = float(self.CUBE_CORNER_PX) * 0.5
+        esquinas = []
+        for sx in (-1.0, 1.0):
+            for sy in (-1.0, 1.0):
+                for sz in (-1.0, 1.0):
+                    normales = ((sx, 0.0, 0.0), (0.0, sy, 0.0), (0.0, 0.0, sz))
+                    if not any(_dot(n, forward) < -1.0e-9 for n in normales):
+                        continue
+                    punto = (sx, sy, sz)
+                    px = cx + _dot(punto, right) * escala
+                    py = cy - _dot(punto, up) * escala
+                    esquinas.append(
+                        {
+                            "name": "isometrica",
+                            "view": normalize(punto),
+                            "center": (px, py),
+                            "polygon": [
+                                (px - lado, py - lado),
+                                (px + lado, py - lado),
+                                (px + lado, py + lado),
+                                (px - lado, py + lado),
+                            ],
+                        }
+                    )
+        return esquinas
+
+    def home_rect(self):
+        """Rectángulo `(x, y, ancho, alto)` del botón «casa», fuera del cubo."""
+        right, up, forward, cx, cy, escala = self._cube_projection()
+        lado = float(self.CUBE_HOME_PX)
+        mitad = escala * 1.7321  # extensión máxima del cubo proyectado
+        x = max(2.0, cx - mitad - lado - 8.0)
+        y = max(2.0, cy - mitad)
+        return (x, y, lado, lado)
+
+    def pick_view_cube_target(self, x, y):
+        """Objetivo del cubo de vistas bajo el píxel: casa, esquina o cara.
+
+        Devuelve `{"kind": "home"|"corner"|"face", "name", "view"}` o None.
+        Prioridad: casa → esquina → cara (los hotspots chicos ganan al polígono
+        grande de la cara que los contiene).
+        """
+        px, py = float(x), float(y)
+        casa = self.home_rect()
+        if casa[0] <= px <= casa[0] + casa[2] and casa[1] <= py <= casa[1] + casa[3]:
+            return {"kind": "home", "name": "inicio", "view": normalize((1.0, 1.0, 1.0))}
+        for esquina in self.view_cube_corners():
+            if _point_in_polygon((px, py), esquina["polygon"]):
+                return {
+                    "kind": "corner",
+                    "name": esquina["name"],
+                    "view": tuple(esquina["view"]),
+                }
+        for cara in self.view_cube_faces():
+            if _point_in_polygon((px, py), cara["polygon"]):
+                normal = dict(self.CUBE_FACES)[cara["name"]]
+                return {"kind": "face", "name": cara["name"], "view": tuple(normal)}
+        return None
 
     def pick_view_cube(self, x, y):
         """Cara del cubo de vistas bajo el píxel (`"superior"`, `"frontal"`...), o None."""
@@ -754,6 +924,114 @@ class Viewport(object):
                 return cara["name"]
         return None
 
+    def camera_state(self):
+        """Estado actual de la cámara como dict serializable."""
+        return {
+            "position": tuple(self._position),
+            "focal_point": tuple(self._focal_point),
+            "up": tuple(self._up),
+            "parallel_scale": float(self._parallel_scale),
+        }
+
+    def apply_camera(self, state):
+        """Aplica un estado de cámara (`camera_state` / blanco de `camera_target_*`)."""
+        self._position = tuple(float(c) for c in state["position"])
+        self._focal_point = tuple(float(c) for c in state["focal_point"])
+        self._up = tuple(float(c) for c in state["up"])
+        self._parallel_scale = float(state["parallel_scale"])
+        return self.camera_state()
+
+    def _target_from(self, aplicar):
+        """Calcula el estado de cámara que deja `aplicar()` sin tocar el actual."""
+        previo = self.camera_state()
+        try:
+            aplicar()
+            return self.camera_state()
+        finally:
+            self.apply_camera(previo)
+
+    def camera_target_view(self, name):
+        """Estado de cámara de la vista `name` sin mover la cámara actual."""
+        return self._target_from(lambda: self.set_view(name))
+
+    def camera_target_plane(self, plane):
+        """Estado de cámara normal al plano de croquis `plane`, sin mover la actual."""
+        return self._target_from(lambda: self.set_plane_view(plane))
+
+    def camera_target_direction(self, direction):
+        """Estado de cámara mirando desde `direction` (esquina del cubo / iso)."""
+        return self._target_from(lambda: self.set_view_direction(direction))
+
+    def set_view_direction(self, direction):
+        """Orienta la cámara a lo largo de `direction` (vista isométrica de esquina)."""
+        vector = tuple(float(c) for c in direction)
+        if _dot(vector, vector) < 1.0e-12:
+            raise ValueError("dirección de vista nula")
+        unitaria = normalize(vector)
+        distancia = _sub(self._position, self._focal_point)
+        largo = _dot(distancia, distancia) ** 0.5
+        if not (largo > 0.0):
+            largo = self._parallel_scale * 3.0
+        self._position = _add(self._focal_point, _scale(unitaria, largo))
+        self._up = (0.0, 1.0, 0.0) if abs(unitaria[2]) > 0.95 else (0.0, 0.0, 1.0)
+        self._fit_parallel_scale()
+        return unitaria
+
+    def blend_camera(self, a, b, t):
+        """Interpola dos estados de cámara: `t=0` → `a`, `t=1` → `b`.
+
+        El foco se interpola lineal, la dirección cámara→foco se interpola sobre la
+        esfera (normalizando), la distancia y la escala en forma geométrica, y el
+        `up` se interpola y se ortogonaliza contra la dirección resultante.
+        """
+        avance = max(0.0, min(1.0, float(t)))
+        foco_a = tuple(float(c) for c in a["focal_point"])
+        foco_b = tuple(float(c) for c in b["focal_point"])
+        foco = tuple(foco_a[i] + (foco_b[i] - foco_a[i]) * avance for i in range(3))
+
+        def _dir_largo(estado):
+            vector = _sub(estado["position"], estado["focal_point"])
+            largo = _dot(vector, vector) ** 0.5
+            if largo <= 0.0:
+                return (0.0, 0.0, 1.0), 1.0
+            return normalize(vector), largo
+
+        dir_a, largo_a = _dir_largo(a)
+        dir_b, largo_b = _dir_largo(b)
+        mezcla = tuple(dir_a[i] + (dir_b[i] - dir_a[i]) * avance for i in range(3))
+        if _dot(mezcla, mezcla) ** 0.5 < 1.0e-9:
+            # Direcciones opuestas: no hay suma que normalizar; se gira π rad
+            # alrededor de un eje perpendicular a `dir_a` (slerp).
+            base = (0.0, 0.0, 1.0) if abs(dir_a[2]) < 0.9 else (1.0, 0.0, 0.0)
+            eje = _cross(dir_a, base)
+            if _dot(eje, eje) < 1.0e-12:
+                eje = _cross(dir_a, (1.0, 0.0, 0.0))
+            eje = normalize(eje)
+            direccion = normalize(_rotate_about(dir_a, eje, math.pi * avance))
+        else:
+            direccion = normalize(mezcla)
+        largo = math.exp(
+            math.log(max(largo_a, 1.0e-9)) * (1.0 - avance) + math.log(max(largo_b, 1.0e-9)) * avance
+        )
+        scale = math.exp(
+            math.log(max(float(a["parallel_scale"]), 1.0e-9)) * (1.0 - avance)
+            + math.log(max(float(b["parallel_scale"]), 1.0e-9)) * avance
+        )
+        up_a = tuple(float(c) for c in a["up"])
+        up_b = tuple(float(c) for c in b["up"])
+        up_mezcla = tuple(up_a[i] + (up_b[i] - up_a[i]) * avance for i in range(3))
+        proyeccion = _dot(up_mezcla, direccion)
+        up = tuple(up_mezcla[i] - proyeccion * direccion[i] for i in range(3))
+        if _dot(up, up) ** 0.5 < 1.0e-9:
+            up = (0.0, 0.0, 1.0) if abs(direccion[2]) < 0.9 else (0.0, 1.0, 0.0)
+        up = normalize(up)
+        return {
+            "position": tuple(foco[i] + direccion[i] * largo for i in range(3)),
+            "focal_point": foco,
+            "up": up,
+            "parallel_scale": scale,
+        }
+
     def set_view(self, name):
         """Reorienta la cámara ortográfica a una cara de cubo (vista de frente).
 
@@ -761,6 +1039,9 @@ class Viewport(object):
         `"izquierda"`. Devuelve el nombre normalizado; `ValueError` si no existe.
         """
         nombre = str(name).strip().lower()
+        if nombre in ("isometrica", "isométrica", "iso", "inicio"):
+            self.set_view_direction((1.0, 1.0, 1.0))
+            return "isometrica"
         normales = dict(self.CUBE_FACES)
         if nombre not in normales:
             raise ValueError(
@@ -775,6 +1056,109 @@ class Viewport(object):
         self._up = (0.0, 1.0, 0.0) if abs(normal[2]) > 0.5 else (0.0, 0.0, 1.0)
         self._fit_parallel_scale()
         return nombre
+
+    #: Sensibilidad de órbita (radianes por píxel) y límites de cámara.
+    ORBIT_SENSITIVITY = 0.006
+    ORBIT_MIN_PITCH_DEG = 2.0
+    ZOOM_MIN = 1.0e-3
+    ZOOM_MAX = 1.0e6
+
+    def orbit_by(self, dx_pixels, dy_pixels, sensitivity=None):
+        """Orbita la cámara alrededor del foco (M16).
+
+        `dx_pixels` gira alrededor del eje vertical del mundo (yaw) y `dy_pixels`
+        alrededor del eje derecho de la cámara (pitch). La distancia al foco se
+        conserva y el pitch se limita a ±(90° − `ORBIT_MIN_PITCH_DEG`) para no
+        invertir la vista.
+        """
+        k = float(self.ORBIT_SENSITIVITY if sensitivity is None else sensitivity)
+        vector = _sub(self._position, self._focal_point)
+        distancia = _dot(vector, vector) ** 0.5
+        if distancia <= 0.0:
+            return self.camera_state()
+        direccion = normalize(vector)
+        arriba = tuple(float(c) for c in self._up)
+        if sum(c * c for c in arriba) < 1.0e-12:
+            arriba = (0.0, 0.0, 1.0)
+        arriba = normalize(arriba)
+        eje_vertical = (0.0, 0.0, 1.0)
+        if abs(_dot(direccion, eje_vertical)) > 0.999:
+            eje_vertical = arriba
+        giro = -float(dx_pixels) * k
+        direccion = _rotate_about(direccion, eje_vertical, giro)
+        arriba = _rotate_about(arriba, eje_vertical, giro)
+        eje_derecho = _cross(direccion, eje_vertical)
+        if sum(c * c for c in eje_derecho) > 1.0e-12:
+            eje_derecho = normalize(eje_derecho)
+            inclinacion = -float(dy_pixels) * k
+            direccion = _rotate_about(direccion, eje_derecho, inclinacion)
+            arriba = _rotate_about(arriba, eje_derecho, inclinacion)
+        limite = math.cos(math.radians(self.ORBIT_MIN_PITCH_DEG))
+        if abs(direccion[2]) > limite:
+            signo = 1.0 if direccion[2] > 0.0 else -1.0
+            resto = max(0.0, 1.0 - limite * limite) ** 0.5
+            horizontal = (direccion[0], direccion[1])
+            largo_h = sum(c * c for c in horizontal) ** 0.5
+            if largo_h < 1.0e-12:
+                horizontal, largo_h = (1.0, 0.0), 1.0
+            direccion = (
+                horizontal[0] / largo_h * resto,
+                horizontal[1] / largo_h * resto,
+                signo * limite,
+            )
+        direccion = normalize(direccion)
+        proyeccion = _dot(arriba, direccion)
+        arriba = normalize(
+            tuple(arriba[i] - proyeccion * direccion[i] for i in range(3))
+        ) if sum(
+            (arriba[i] - proyeccion * direccion[i]) ** 2 for i in range(3)
+        ) > 1.0e-12 else ((0.0, 1.0, 0.0) if abs(direccion[2]) > 0.9 else (0.0, 0.0, 1.0))
+        self._up = arriba
+        self._position = _add(self._focal_point, _scale(direccion, distancia))
+        return self.camera_state()
+
+    def zoom_by(self, factor):
+        """Escala la vista ortográfica (`factor` < 1 acerca, > 1 aleja)."""
+        escala = float(self._parallel_scale) * float(factor)
+        self._parallel_scale = max(self.ZOOM_MIN, min(self.ZOOM_MAX, escala))
+        return self._parallel_scale
+
+    def pan_by(self, dx_pixels, dy_pixels):
+        """Desplaza foco y cámara en el plano de la pantalla (arrastre)."""
+        right, up, _forward = self._basis()
+        por_pixel = 2.0 * float(self._parallel_scale) / max(1.0, float(self.height))
+        delta = tuple(
+            right[i] * (-float(dx_pixels)) * por_pixel + up[i] * float(dy_pixels) * por_pixel
+            for i in range(3)
+        )
+        self._focal_point = _add(self._focal_point, delta)
+        self._position = _add(self._position, delta)
+        return self.camera_state()
+
+    def set_plane_view(self, plane):
+        """Orienta la cámara normal al plano de croquis `plane` (M13c).
+
+        `plane` es un dict con `origin`, `normal` y `x_axis` (como
+        `hk3d.ui.app.PLANOS`). La cámara queda mirando la cara del plano, con el
+        eje X del croquis en horizontal: es la vista con la que se croquiza en 3D.
+        Devuelve el `up` resultante.
+        """
+        datos = dict(plane or {})
+        origen = tuple(float(c) for c in (datos.get("origin") or (0.0, 0.0, 0.0)))
+        normal = normalize(tuple(float(c) for c in (datos.get("normal") or (0.0, 0.0, 1.0))))
+        eje_x = normalize(tuple(float(c) for c in (datos.get("x_axis") or (1.0, 0.0, 0.0))))
+        arribe = normalize(_cross(normal, eje_x))
+        if _dot(arribe, arribe) < 1.0e-12:
+            arribe = (0.0, 0.0, 1.0)
+        distancia = _sub(self._position, self._focal_point)
+        largo = _dot(distancia, distancia) ** 0.5
+        if not (largo > 1.0):
+            largo = 300.0
+        self._focal_point = origen
+        self._position = _add(origen, _scale(normal, largo))
+        self._up = arribe
+        self._fit_parallel_scale()
+        return arribe
 
     def _basis(self):
         """Base de la cámara `(right, true_up, forward)` normalizada."""
@@ -1268,6 +1652,8 @@ def _build_widget_class():
         planePicked = QtCore.Signal(str)
         #: Emitida con la vista elegida en el cubo de vistas (M13, S4).
         viewChanged = QtCore.Signal(str)
+        #: Emitida al hacer doble clic en un plano: solo alinea la vista (M16).
+        planeAligned = QtCore.Signal(str)
 
         def __init__(
             self,
@@ -1288,6 +1674,17 @@ def _build_widget_class():
             self.pick_kind = "face"
             self._image = None
             self._dirty = True
+            self._animation = None
+            self._timer = None
+            self._hover_target = None
+            self._drag = None
+            self._drag_threshold_px = 3.0
+            #: Espera del clic simple en plano antes de crear el croquis. `None`
+            #: = intervalo de doble clic de la plataforma + 50 ms (el doble clic
+            #: nunca llega tarde aunque el sistema use 500 ms).
+            self.plane_click_delay_ms = None
+            self._pending_plane = None
+            self._plane_timer = None
             self.setMinimumSize(160, 120)
             self.resize(int(width), int(height))
 
@@ -1320,6 +1717,188 @@ def _build_widget_class():
                 self._dirty = False
             return self._image
 
+        # ------------------------------------ alineación animada (M14) --
+
+        def is_animating(self):
+            """True mientras hay una transición de cámara en curso."""
+            return self._animation is not None
+
+        def animate_from(self, state_from, state_to, duration_ms=220):
+            """Anima la cámara de `state_from` a `state_to` (dicts de `camera_state`)."""
+            if self._timer is None:
+                self._timer = QtCore.QTimer(self)
+                self._timer.setInterval(16)
+                self._timer.timeout.connect(self._animation_tick)
+            self._animation = {
+                "from": dict(state_from),
+                "to": dict(state_to),
+                "inicio": time.monotonic(),
+                "duracion": max(1, int(duration_ms)) / 1000.0,
+            }
+            self._timer.start()
+            return True
+
+        def animate_to(self, state_to, duration_ms=220):
+            """Anima la cámara desde su estado actual hasta `state_to`."""
+            return self.animate_from(self.viewport.camera_state(), state_to, duration_ms)
+
+        def animate_to_view(self, name, duration_ms=220):
+            """Anima la cámara hasta la vista `name` del cubo (superior, frontal...)."""
+            return self.animate_to(self.viewport.camera_target_view(name), duration_ms)
+
+        def animate_to_plane(self, plane, duration_ms=220):
+            """Anima la cámara hasta quedar normal al plano de croquis `plane`."""
+            return self.animate_to(self.viewport.camera_target_plane(plane), duration_ms)
+
+        @staticmethod
+        def _ease(t):
+            """Suavizado (smoothstep) para el avance de la animación."""
+            return t * t * (3.0 - 2.0 * t)
+
+        def _animation_tick(self):
+            animacion = self._animation
+            if animacion is None:
+                if self._timer is not None:
+                    self._timer.stop()
+                return None
+            avance = (time.monotonic() - animacion["inicio"]) / animacion["duracion"]
+            if avance >= 1.0:
+                return self.finish_animation()
+            suave = self._ease(max(0.0, avance))
+            estado = self.viewport.blend_camera(animacion["from"], animacion["to"], suave)
+            self.viewport.apply_camera(estado)
+            self._invalidate()
+            return estado
+
+        def cancel_animation(self):
+            """Cancela la animación en curso sin mover la cámara actual."""
+            self._animation = None
+            if self._timer is not None:
+                self._timer.stop()
+            return None
+
+        def finish_animation(self):
+            """Termina ya la animación en curso y deja la cámara en el blanco."""
+            animacion = self._animation
+            self._animation = None
+            if self._timer is not None:
+                self._timer.stop()
+            if animacion is not None:
+                self.viewport.apply_camera(animacion["to"])
+                self._invalidate()
+            return None
+
+        # -------------------------------------- mouse: órbita/zoom (M16) --
+
+        def drag_start(self, x, y, pan=False):
+            """Empieza un arrastre: órbita, o paneo si `pan` (Shift)."""
+            self._drag = {
+                "x": float(x),
+                "y": float(y),
+                "x0": float(x),
+                "y0": float(y),
+                "pan": bool(pan),
+                "activo": False,
+            }
+            return self._drag
+
+        def drag_move(self, x, y):
+            """Mueve el arrastre: orbita (o panea) si pasó el umbral."""
+            arrastre = self._drag
+            if arrastre is None:
+                return None
+            dx = float(x) - arrastre["x"]
+            dy = float(y) - arrastre["y"]
+            if not arrastre["activo"]:
+                if math.hypot(float(x) - arrastre["x0"], float(y) - arrastre["y0"]) < self._drag_threshold_px:
+                    return None
+                arrastre["activo"] = True
+                self.cancel_animation()
+            arrastre["x"] = float(x)
+            arrastre["y"] = float(y)
+            if arrastre["pan"]:
+                self.viewport.pan_by(dx, dy)
+            else:
+                self.viewport.orbit_by(dx, dy)
+            self._invalidate()
+            return arrastre
+
+        def drag_end(self):
+            """Termina el arrastre; devuelve True si hubo órbita/paneo real."""
+            arrastre = self._drag
+            self._drag = None
+            return bool(arrastre and arrastre["activo"])
+
+        def wheel_at(self, x, y, delta):
+            """Rueda del mouse: acerca (`delta` > 0) o aleja la vista."""
+            self.cancel_animation()
+            factor = 1.12 ** (-float(delta) / 120.0)
+            escala = self.viewport.zoom_by(factor)
+            self._invalidate()
+            return escala
+
+        def has_pending_plane_click(self):
+            """True si hay un clic en plano esperando confirmación (ver doble clic)."""
+            return self._pending_plane is not None
+
+        def flush_plane_click(self):
+            """Confirma el clic pendiente en un plano (emite `planePicked`)."""
+            pendiente = self._pending_plane
+            self._pending_plane = None
+            if self._plane_timer is not None:
+                self._plane_timer.stop()
+            if pendiente is None:
+                return None
+            self.planePicked.emit(pendiente)
+            return pendiente
+
+        def double_click_at(self, x, y):
+            """Doble clic: si cae en un plano, alinea la vista y NO crea croquis."""
+            if not self.viewport.plane_markers_visible():
+                return None
+            plano = self.viewport.pick_plane(float(x), float(y))
+            if plano is None:
+                return None
+            self._pending_plane = None
+            if self._plane_timer is not None:
+                self._plane_timer.stop()
+            self.animate_to_plane(PLANOS_DEFAULT.get(plano, {}))
+            self.planeAligned.emit(plano)
+            return "alinear:%s" % plano
+
+        def click_at(self, x, y):
+            """Resuelve un clic: cubo de vistas → plano de croquis → geometría.
+
+            Devuelve `"vista:<nombre>"`, `"plano:<nombre>"`, la `Ref` pickeada o None.
+            """
+            objetivo = self.viewport.pick_view_cube_target(x, y)
+            if objetivo is not None:
+                self.animate_to(
+                    self.viewport.camera_target_direction(objetivo["view"])
+                )
+                self.viewChanged.emit(objetivo["name"])
+                return "vista:%s" % objetivo["name"]
+            if self.viewport.plane_markers_visible():
+                plano = self.viewport.pick_plane(x, y)
+                if plano is not None:
+                    espera = self.plane_click_delay_ms
+                    if espera is None:
+                        espera = (
+                            QtWidgets.QApplication.doubleClickInterval() + 50
+                        )
+                    espera = int(espera)
+                    if espera > 0:
+                        self._pending_plane = plano
+                        if self._plane_timer is None:
+                            self._plane_timer = QtCore.QTimer(self)
+                            self._plane_timer.setSingleShot(True)
+                            self._plane_timer.timeout.connect(self.flush_plane_click)
+                        self._plane_timer.start(espera)
+                        return "plano:%s" % plano
+                    self.planePicked.emit(plano)
+                    return "plano:%s" % plano
+            return self.pick_at(x, y)
+
         # --------------------------------------------------- eventos ----
 
         def _invalidate(self):
@@ -1349,14 +1928,86 @@ def _build_widget_class():
                         QtCore.QPointF(float(marcador["label"][0]) - 8.0, float(marcador["label"][1]) + 4.0),
                         marcador["name"],
                     )
-            for cara in vp.view_cube_faces():
+            sombreado = {
+                "superior": QtGui.QColor(246, 249, 252, 240),
+                "inferior": QtGui.QColor(202, 212, 222, 240),
+                "frontal": QtGui.QColor(228, 236, 243, 240),
+                "posterior": QtGui.QColor(214, 224, 233, 240),
+                "derecha": QtGui.QColor(206, 218, 229, 240),
+                "izquierda": QtGui.QColor(236, 242, 247, 240),
+            }
+            for cara in reversed(vp.view_cube_faces()):
                 poligono = QtGui.QPolygonF(
                     [QtCore.QPointF(float(x), float(y)) for x, y in cara["polygon"]]
                 )
-                painter.setPen(QtGui.QPen(QtGui.QColor("#51606f"), 1.2))
-                painter.setBrush(QtGui.QColor(236, 239, 243, 220))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#7d8b99"), 1.2))
+                painter.setBrush(sombreado.get(cara["name"], QtGui.QColor(236, 239, 243, 220)))
                 painter.drawPolygon(poligono)
+                fuente = painter.font()
+                fuente.setPointSize(6)
+                fuente.setBold(True)
+                painter.setFont(fuente)
+                painter.setPen(QtGui.QPen(QtGui.QColor("#33414f"), 1.0))
+                xs = [p[0] for p in cara["polygon"]]
+                ancho_cara = max(xs) - min(xs)
+                texto = cara["label"]
+                ancho = painter.fontMetrics().horizontalAdvance(texto)
+                if ancho > ancho_cara * 0.82:
+                    texto = cara.get("short", texto)
+                    ancho = painter.fontMetrics().horizontalAdvance(texto)
+                painter.drawText(
+                    QtCore.QPointF(float(cara["center"][0]) - ancho / 2.0, float(cara["center"][1]) + 3.0),
+                    texto,
+                )
+            # Hotspots de esquina (clic → vista isométrica).
+            for esquina in vp.view_cube_corners():
+                poligono = QtGui.QPolygonF(
+                    [QtCore.QPointF(float(x), float(y)) for x, y in esquina["polygon"]]
+                )
+                destacada = self._hover_target == "esquina:%s" % (esquina["view"],)
+                painter.setPen(QtGui.QPen(QtGui.QColor("#4c8bf5"), 1.2))
+                painter.setBrush(
+                    QtGui.QColor(219, 234, 254, 235) if destacada else QtGui.QColor(226, 238, 255, 210)
+                )
+                painter.drawPolygon(poligono)
+            # Botón «casa» (vuelve a la isométrica por defecto).
+            casa = vp.home_rect()
+            painter.setPen(QtGui.QPen(QtGui.QColor("#51606f"), 1.1))
+            painter.setBrush(QtGui.QColor(255, 255, 255, 225))
+            painter.drawRoundedRect(
+                QtCore.QRectF(float(casa[0]), float(casa[1]), float(casa[2]), float(casa[3])), 3.0, 3.0
+            )
+            painter.setPen(QtGui.QPen(QtGui.QColor("#3b4a58"), 1.2))
+            techo = QtGui.QPolygonF(
+                [
+                    QtCore.QPointF(casa[0] + casa[2] * 0.5, casa[1] + casa[3] * 0.22),
+                    QtCore.QPointF(casa[0] + casa[2] * 0.86, casa[1] + casa[3] * 0.52),
+                    QtCore.QPointF(casa[0] + casa[2] * 0.14, casa[1] + casa[3] * 0.52),
+                ]
+            )
+            painter.drawPolygon(techo)
+            painter.drawRect(
+                QtCore.QRectF(
+                    casa[0] + casa[2] * 0.30,
+                    casa[1] + casa[3] * 0.50,
+                    casa[2] * 0.40,
+                    casa[3] * 0.30,
+                )
+            )
             painter.setBrush(QtCore.Qt.NoBrush)
+            fuente = painter.font()
+            fuente.setPointSize(7)
+            fuente.setBold(True)
+            painter.setFont(fuente)
+            for eje in vp.axis_triad():
+                painter.setPen(QtGui.QPen(QtGui.QColor(eje["color"]), 1.8))
+                painter.drawLine(
+                    QtCore.QPointF(float(eje["from"][0]), float(eje["from"][1])),
+                    QtCore.QPointF(float(eje["to"][0]), float(eje["to"][1])),
+                )
+                painter.drawText(
+                    QtCore.QPointF(float(eje["label"][0]), float(eje["label"][1])), eje["axis"]
+                )
 
         def paintEvent(self, event):
             painter = QtGui.QPainter(self)
@@ -1367,23 +2018,61 @@ def _build_widget_class():
             finally:
                 painter.end()
 
+        def hover_at(self, x, y):
+            """Guarda el hotspot del cubo bajo el cursor (para el resaltado)."""
+            objetivo = self.viewport.pick_view_cube_target(x, y)
+            clave = None
+            if objetivo is not None:
+                if objetivo["kind"] == "corner":
+                    clave = "esquina:%s" % (objetivo["view"],)
+                elif objetivo["kind"] == "home":
+                    clave = "casa"
+                else:
+                    clave = "cara:%s" % objetivo["name"]
+            if clave != self._hover_target:
+                self._hover_target = clave
+                self._invalidate()
+            return clave
+
+        def mouseMoveEvent(self, event):
+            position = event.position() if hasattr(event, "position") else event.pos()
+            if self._drag is not None:
+                self.drag_move(float(position.x()), float(position.y()))
+            elif self._animation is None:
+                self.hover_at(float(position.x()), float(position.y()))
+            super().mouseMoveEvent(event)
+
         def mousePressEvent(self, event):
             if event.button() == QtCore.Qt.LeftButton:
                 position = event.position() if hasattr(event, "position") else event.pos()
-                x, y = float(position.x()), float(position.y())
-                vista = self.viewport.pick_view_cube(x, y)
-                if vista is not None:
-                    self.viewport.set_view(vista)
-                    self._invalidate()
-                    self.viewChanged.emit(vista)
-                    return
-                if self.viewport.plane_markers_visible():
-                    plano = self.viewport.pick_plane(x, y)
-                    if plano is not None:
-                        self.planePicked.emit(plano)
-                        return
-                self.pick_at(x, y)
+                modificadores = event.modifiers() if hasattr(event, "modifiers") else QtCore.Qt.NoModifier
+                self.drag_start(
+                    float(position.x()),
+                    float(position.y()),
+                    pan=bool(modificadores & QtCore.Qt.ShiftModifier),
+                )
             super().mousePressEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton and self._drag is not None:
+                arrastre = self._drag
+                if not self.drag_end():
+                    self.click_at(arrastre["x0"], arrastre["y0"])
+            super().mouseReleaseEvent(event)
+
+        def mouseDoubleClickEvent(self, event):
+            if event.button() == QtCore.Qt.LeftButton:
+                position = event.position() if hasattr(event, "position") else event.pos()
+                resultado = self.double_click_at(float(position.x()), float(position.y()))
+                if resultado is not None:
+                    return
+            super().mouseDoubleClickEvent(event)
+
+        def wheelEvent(self, event):
+            position = event.position() if hasattr(event, "position") else event.pos()
+            delta = event.angleDelta().y() if hasattr(event, "angleDelta") else 0
+            self.wheel_at(float(position.x()), float(position.y()), delta)
+            event.accept()
 
     ViewportWidget.__qualname__ = "ViewportWidget"
     return ViewportWidget

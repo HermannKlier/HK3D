@@ -84,10 +84,13 @@ class CroquisGrandeTest(_QtTestCase):
         self.assertFalse(window.toggle_sketch_focus())
         self.assertFalse(window.viewport_widget.isHidden())
 
-    def test_new_sketch_enters_focus_mode(self):
+    def test_new_sketch_keeps_the_3d_view_visible(self):
+        # M13c: crear un croquis ya no oculta la vista 3D (el croquis grande es
+        # un modo explícito).
         window = self._window()
         window.new_sketch()
-        self.assertTrue(getattr(window, "_sketch_focus", False))
+        self.assertFalse(getattr(window, "_sketch_focus", False))
+        self.assertFalse(window.viewport_widget.isHidden())
 
 
 class PlanosDeCroquisTest(_QtTestCase):
