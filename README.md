@@ -9,6 +9,8 @@ Repo: <https://github.com/HermannKlier/HK3D>
 |---|---|
 | Kernel B-rep, features, TopoId (naming persistente) | **OCCT 8.0 vía OCP**, en proceso (código propio) |
 | Croquis 2D con restricciones | solver propio (scipy `least_squares`, Jacobiano analítico, 11 restricciones) |
+| Superficies y NURBS | OCCT (`BRepOffset` para espesor, `Geom_BSplineSurface`) + matemática propia en `hk3d/nurbs.py` |
+| UI de croquis y vista 3D | PySide6 + PyVista: barra de iconos, redondeo, cubo de vistas, planos XY/XZ/YZ seleccionables, órbita/zoom |
 | Mallado | Gmsh 5.0 por **subproceso CLI** (tetraedros C3D10) |
 | Solver FEA | CalculiX `ccx` 2.23 por subproceso (verificación vs. Navier ±20 %) |
 | Post-proceso | parser `.frd` propio + numpy |
@@ -37,7 +39,7 @@ python examples/viga_parametrica.py   # M3: croquis + extrude + STEP reimportado
 python examples/viga_m6.py            # M6: STL → imprimibilidad → G-code (OrcaSlicer)
 python examples/viga_m7.py "viga de 300 mm que aguante 2 kN"   # M7: NL → features → FEA
 python examples/ensamble_m8.py        # M8: placa + pasador, joint y variante por tabla
-python -m unittest discover -s tests  # 497 tests
+python -m unittest discover -s tests  # 602 tests
 ```
 
 **Motores externos**: `gmsh` (Homebrew), `ccx`/`freecadcmd` (bundle de FreeCAD),
@@ -61,18 +63,30 @@ sketch (rectángulo 25.4×25.4, dof 0) → extrude 254 → 163870.6 mm³ → STE
 
 ```
 hk3d/
-  core/          model, graph, topo_id, history, units, parameters, serialize, errors
+  core/          model, graph, topo_id, history, units, parameters, serialize, errors, config
   kernel/        backend (Protocol), occ (OCP), shapes, step
-  sketch/        entities, solver, feature
-  features/      base + los 9 tipos de feature
+  nurbs.py       curvas y superficies NURBS (De Boor racional, área por Gauss)
+  sketch/        entities (Line/Circle/Arc/Spline/Nurbs), solver, feature, fillet
+  features/      base + 9 tipos base, loft, sweep y surfaces (surface_loft, surface_sweep,
+                 thickness, surface_boolean, sew, nurbs_surface)
+  fea/           mesher, results, solver, verify, intent, study
+  io/            stl, threemf, buildability
+  cam/           orca (OrcaSlicer CLI), fc_path (FreeCAD Path)
+  drawing/       hlr (planos → SVG/PDF)
+  ai/            mcp_server, feature_dsl, repair, optimize
+  assembly/      component, joint, solve, interference
+  plugins/       registry
+  ui/            viewport (cubo de vistas, planos, picking), sketcher, app, inspector,
+                 timeline, start
   paths.py       rutas a motores (env-overridable)
   bridge_freecad.py  geometría headless vía freecadcmd
   pipeline.py    mallado + deck CalculiX + solve + verificación
   frd.py         lector de resultados .frd (columnas fijas)
-examples/        casos verificables (viga_m1.py, viga_parametrica.py)
-tests/           suite unittest (183 tests)
-odd/tasks/       feature docs M1–M8 (especificación y evidencia)
-docs/            PLAN-MAESTRO, CONVENCIONES, EJECUCION
+examples/        casos verificables (viga_m1.py, viga_parametrica.py, viga_m6.py, viga_m7.py,
+                 ensamble_m8.py)
+tests/           suite unittest (602 tests)
+odd/tasks/       feature docs M1–M13 (especificación y evidencia)
+docs/            PLAN-MAESTRO, CONVENCIONES, EJECUCION, GUIA-RAPIDA
 ```
 
 ## Hitos
@@ -102,5 +116,18 @@ Ver `docs/PLAN-MAESTRO.md` y `docs/EJECUCION.md`. Estado:
 - **M8 (hecho)**: ensambles — componentes instanciados por `part_id` con placement,
   joints (revoluta/prismática/cilíndrica), interferencias por `common`, tabla de
   configuraciones y API de plugins. `examples/ensamble_m8.py` (428 tests).
+- **M9–M11b (hecho)**: croquis estilo SolidWorks — herramientas de dibujo libre
+  (ranura, polígono, elipse, recortar, desfase, espejo), cota con el mouse, croquis
+  grande, planos XZ/YZ, croquis sobre cara, loft, sweep y revolve con eje arbitrario.
+- **M12 (hecho)**: superficies y NURBS — `surface_loft`, `surface_sweep`, `thickness`
+  (espesor de lámina → sólido), `surface_boolean`, `sew`, `nurbs_surface` y la entidad
+  `nurbs` del croquis (puntos de control, grado, pesos). Números: loft 1600 mm²,
+  espesor 1520/1680 mm³, sew de cubo 1000 mm³, NURBS cuadrática 128.078928 mm².
+- **M13–M16 (hecho)**: UI de croquis y vista 3D — barra de iconos agrupada
+  (Crear / Modificar / Restricciones), **Redondeo** (fillet) con arcos que cierran el
+  contorno y extruyen (394.634954 mm² → 3946.34954 mm³), borrado visible (botón +
+  Supr), planos XY/XZ/YZ seleccionables en la vista 3D, cubo de vistas rotulado con
+  ejes X/Y/Z y esquinas → isométrica, alineación animada, órbita/paneo/zoom con el
+  mouse y doble clic en un plano para alinear sin crear croquis (602 tests).
 
-**Plan M1–M8 completo.** Ver `docs/PLAN-MAESTRO.md`.
+**M1–M16 completos.** Ver `docs/PLAN-MAESTRO.md` y `odd/tasks/`.
