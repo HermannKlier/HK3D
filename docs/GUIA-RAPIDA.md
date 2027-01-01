@@ -15,16 +15,33 @@ También: `python -m hk3d.ui.app [documento.hk3d]` desde el venv.
 ## Anatomía de la ventana
 
 - Izquierda arriba: **árbol del documento** (features y sus `Ref`) + **timeline** (scrub).
-- Izquierda abajo: **panel de croquis** (lienzo 2D + herramientas + *Distancia*, *Lados*, *Cota*).
-- Centro: **viewport 3D** (clic en una cara = seleccionarla → *Ref* con `TopoId`).
+- Izquierda abajo: **panel de croquis** (lienzo 2D + **barra de iconos** agrupada en
+  *Crear* / *Modificar* / *Restricciones* + *Distancia*, *Lados*, *Redondeo*, *Cota*).
+- Centro: **viewport 3D** — clic en una cara = seleccionarla (*Ref* con `TopoId`);
+  arriba a la derecha el **cubo de vistas** con caras rotuladas (SUPERIOR, FRONTAL,
+  DERECHA…), esquinas clicables (→ vista isométrica), botón **casa** (→ isométrica) y la
+  tríada de ejes X (rojo) / Y (verde) / Z (azul).
 - Derecha: **inspector** (parámetros del documento y de la feature, aceptan expresiones: `L/2`).
+
+### Navegar la vista 3D con el mouse
+
+| Gesto | Efecto |
+|---|---|
+| **Arrastrar** (botón izquierdo, más de 3 px) | orbita alrededor de la pieza |
+| **Shift + arrastrar** | panea (mueve foco y cámara) |
+| **Rueda** | zoom ortográfico |
+| **Clic en una cara del cubo** | la cámara viaja (animado) hasta esa vista |
+| **Clic en una esquina del cubo** | vista isométrica desde esa esquina |
+| **Clic en la casa** | isométrica por defecto |
 
 ## Hacer una pieza (de cero a STEP)
 
 1. *Documento → Nuevo documento*
-2. *Documento → Nuevo croquis* (la ventana pasa a **modo croquis grande**; se alterna con
-   *Croquis → Croquis grande*).
-3. Elegí una herramienta en **Croquis → Herramienta de dibujo** (o el combo del panel):
+2. *Documento → Nuevo croquis* (o **elegí el plano en la vista 3D**, ver abajo). El
+   croquis se abre en el panel 2D y la **vista 3D sigue visible**, orientada de frente al
+   plano de trabajo; *Croquis → Croquis grande* agranda el lienzo si lo preferís.
+3. Elegí una herramienta en la **barra de iconos** del panel (grupos *Crear*, *Modificar*,
+   *Restricciones*) o en *Croquis → Herramienta de dibujo*:
 
 | Herramienta | Cómo se usa |
 |---|---|
@@ -42,6 +59,7 @@ También: `python -m hk3d.ui.app [documento.hk3d]` desde el venv.
 | **Recortar** | clic en una línea: la corta en sus intersecciones |
 | **Desfase** | clic en línea/círculo → copia paralela a *Distancia* |
 | **Espejo** | clic en una entidad → copia reflejada (eje X) |
+| **Redondeo** | clic en dos líneas que comparten esquina → arco tangente (radio en el campo *Redondeo*, 5 mm por defecto) |
 | **Seleccionar** | clic en un punto → **arrastrar** lo mueve; clic en una entidad la selecciona |
 
 4. Los clics que caen cerca de un punto existente **se enganchan** (no duplican vértices).
@@ -50,6 +68,9 @@ También: `python -m hk3d.ui.app [documento.hk3d]` desde el venv.
    se acomoda** a la medida. Si el campo está vacío, acota con la medida actual.
 6. Restricciones manuales: *Coincidencia*, *Horizontal*, *Vertical*, *Distancia*
    (clic en dos puntos; el valor sale de *Distancia*).
+   **Borrar**: seleccioná una entidad o un punto con *Seleccionar* y usá el botón de
+   **papelera** (grupo Modificar), la tecla **Supr**/**Backspace** o *Croquis → Borrar
+   seleccionado*. Borrar un punto elimina las entidades que dependen de él.
 7. **Croquis → Resolver croquis** → el panel dice *convergido · dof …*; si hay conflicto, lo
    informa y **no** toca el documento.
 8. **Feature → Agregar extrusión** → sólido. (Una figura con **huecos**: dibujá el contorno
@@ -59,9 +80,16 @@ También: `python -m hk3d.ui.app [documento.hk3d]` desde el venv.
 10. **Documento → Exportar STEP** (o desde el ejemplo: `python examples/viga_parametrica.py`).
     Para STL / G-code: `hk3d.io.export_stl` + `hk3d.cam.orca.slice_model` (ver `examples/viga_m6.py`).
 
-## Croquis en otros planos
+## Elegir el plano de croquis en la vista 3D
 
-- *Documento → Nuevo croquis en plano **XZ** / **YZ*** (o XY por defecto).
+- *Documento → **Elegir plano de croquis (vista 3D)*** (también en el menú *Croquis*):
+  aparecen los tres **cuadrantes XY / XZ / YZ** en el viewport, etiquetados en su sector
+  exterior.
+- **Clic en un cuadrante** → se selecciona ese plano, se crea el croquis y la cámara
+  **se alinea con la cara de trabajo** con un giro suave.
+- **Doble clic en un cuadrante** → solo **alinea la vista** a ese plano, **sin** crear
+  croquis (el modo de selección sigue activo para el clic siguiente).
+- Atajos directos: *Documento → Nuevo croquis en plano XZ / YZ* (o XY por defecto).
 - **Sobre una cara**: clic en una cara del viewport (queda seleccionada) y después
   *Documento → Nuevo croquis en la cara elegida*: el plano toma el centro y la normal de la
   cara, y la extrusión sale por esa normal.
